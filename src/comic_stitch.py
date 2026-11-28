@@ -26,7 +26,7 @@ import io
 import re
 from datetime import date, datetime
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 
 _NAME = re.compile(r'^(\d{8})_(\d{1,3})$')
 
@@ -37,7 +37,10 @@ MARGIN = 8              # white border around the finished strip
 MAX_W, MAX_H = 1000, 640
 MAX_PANEL_PX = 480      # stored panels are shrunk to this on their longest side
 MAX_DAILY_PANELS = 5     # dailies are 4 panels; more means fragments were detected
-MAX_SUNDAY_PANELS = 9    # Sundays are 7-8 panels; beyond 9 the data is fragments
+MAX_SUNDAY_PANELS = 9    # Sundays are 7-8 panels; beyond 9 grayscale data is fragments
+MAX_COLOR_PANELS = 12    # the colour Sundays are cleanly cut, and some really have 10-12
+COLOR_SPREAD = 40        # a pixel whose channels differ by more than this is coloured...
+COLOR_FRACTION = 0.02    # ...and a panel with more of them than this is in colour
 BLANK_STDDEV = 2.0      # a panel this flat (all white / all black) carries nothing
 
 
@@ -100,17 +103,26 @@ def iter_date_groups(items):
         yield cur, panels
 
 
+def is_color(img):
+    """True when an RGB image is visibly coloured (not just a tinted or RGB-encoded scan)."""
+    r, g, b = img.resize((64, 64)).split()
+    spread = ImageChops.subtract(ImageChops.lighter(ImageChops.lighter(r, g), b),
+                                 ImageChops.darker(ImageChops.darker(r, g), b))
+    return sum(spread.histogram()[COLOR_SPREAD + 1:]) > COLOR_FRACTION * 64 * 64
+
+
 def _decode(data):
-    """Grayscale PIL image from bytes, or None when unusable."""
+    """PIL image from bytes, RGB if it is in colour and grayscale if not; None when unusable."""
     try:
         img = Image.open(io.BytesIO(data))
         img.load()
     except Exception:
         return None
-    img = img.convert('L')
+    rgb = img.convert('RGB')
+    img = rgb if is_color(rgb) else img.convert('L')
     if min(img.size) < MIN_PANEL_PX:
         return None
-    extrema = img.getextrema()
+    extrema = img.convert('L').getextrema()
     if extrema[1] - extrema[0] <= BLANK_STDDEV:
         return None
     return img
@@ -124,12 +136,17 @@ def row_sizes(n):
     return [PANELS_PER_ROW] * full + ([rest] if rest else [])
 
 
+def _mode(images):
+    """'RGB' if any of them is in colour, else grayscale."""
+    return 'RGB' if any(i.mode == 'RGB' for i in images) else 'L'
+
+
 def _row_image(imgs):
     """Panels side by side at the median height, white gutters between."""
     h = sorted(i.size[1] for i in imgs)[len(imgs) // 2]
     scaled = [i.resize((max(1, round(i.size[0] * h / i.size[1])), h), Image.LANCZOS) for i in imgs]
     w = sum(i.size[0] for i in scaled) + GAP * (len(scaled) - 1)
-    row = Image.new('L', (w, h), 255)
+    row = Image.new(_mode(scaled), (w, h), 'white')
     x = 0
     for i in scaled:
         row.paste(i, (x, 0))
@@ -138,21 +155,21 @@ def _row_image(imgs):
 
 
 def stitch(images):
-    """One grayscale strip from ordered panel images, laid out as `row_sizes` says."""
+    """One strip (colour if any panel is) from ordered panel images, laid out as `row_sizes` says."""
     if len(images) == 1:
-        return ImageOps.expand(images[0], MARGIN, fill=255)
+        return ImageOps.expand(images[0], MARGIN, fill='white')
     rows, start = [], 0
     for count in row_sizes(len(images)):
         rows.append(_row_image(images[start:start + count]))
         start += count
     width = max(r.size[0] for r in rows)
     height = sum(r.size[1] for r in rows) + GAP * (len(rows) - 1)
-    canvas = Image.new('L', (width, height), 255)
+    canvas = Image.new(_mode(rows), (width, height), 'white')
     y = 0
     for r in rows:
         canvas.paste(r, ((width - r.size[0]) // 2, y))    # short last row is centred
         y += r.size[1] + GAP
-    return ImageOps.expand(canvas, MARGIN, fill=255)
+    return ImageOps.expand(canvas, MARGIN, fill='white')
 
 
 def cap_size(img, max_w=MAX_W, max_h=MAX_H):
@@ -164,9 +181,11 @@ def cap_size(img, max_w=MAX_W, max_h=MAX_H):
                       Image.LANCZOS)
 
 
-def skip_reason(day, n_panels):
+def skip_reason(day, n_panels, color=False):
     """Why a date's strip should not be built, or None when the panel count is sane."""
-    limit = MAX_SUNDAY_PANELS if is_sunday(day) else MAX_DAILY_PANELS
+    limit = MAX_DAILY_PANELS
+    if is_sunday(day):
+        limit = MAX_COLOR_PANELS if color else MAX_SUNDAY_PANELS
     if n_panels > limit:
         return f'over-segmented ({n_panels} panels)'
     return None
@@ -196,10 +215,12 @@ def split_strip(day, panels):
     {'panels': used, 'expected': highest index + 1, 'incomplete': bool}.
     A panel's position in the list is what a reading order refers to.
     """
-    reason = skip_reason(day, len(panels))
+    if skip_reason(day, len(panels), color=True):                 # too many even for colour: don't decode
+        return [], {'skipped': skip_reason(day, len(panels))}
+    images = [img for img in (_decode(panels[idx]) for idx in sorted(panels)) if img is not None]
+    reason = skip_reason(day, len(panels), color=_mode(images) == 'RGB')
     if reason:
         return [], {'skipped': reason}
-    images = [img for img in (_decode(panels[idx]) for idx in sorted(panels)) if img is not None]
     if not images:
         return [], {'skipped': 'no usable panels'}
     expected = max(panels) + 1

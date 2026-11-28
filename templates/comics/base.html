@@ -20,6 +20,8 @@
                       text-decoration:none; background:transparent; color:var(--fg); font:inherit; }
   .tag { border:1px solid var(--rule); border-radius:4px; padding:0 5px; margin-left:4px; color:var(--muted); }
   form { display:inline; }
+  @media (max-width:600px) { main { padding:8px; } nav a, .crumbs a { padding:8px 0; }
+                             ul.grid a, button { padding:12px 14px; } }
 </style></head>
 <body><main>
 <div class="crumbs"><a href="{{ url_for('comic.library') }}">Comics</a>

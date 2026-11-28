@@ -24,7 +24,7 @@ from typing import NamedTuple, Optional, Protocol
 
 from PIL import Image
 
-from comic_stitch import compose, parse_orders
+from comic_stitch import compose, is_color, parse_orders
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMICS_DIR = os.path.join(_REPO_ROOT, 'data', 'comics')   # gitignored
@@ -122,29 +122,34 @@ class LocalCacheSource:
         order = entry[0]
         return sorted(order) == list(range(len(order))) and len(order) == self.panel_count(when)
 
+    @staticmethod
+    def _open(path):
+        """The image file as RGB if it is in colour, else grayscale."""
+        with Image.open(path) as im:
+            if im.mode in ('1', 'L'):
+                return im.convert('L')
+            rgb = im.convert('RGB')
+            return rgb if is_color(rgb) else rgb.convert('L')
+
     def load(self, when):
-        """The strip as a grayscale image: stitched from panels, else the whole-image file."""
+        """The strip, in colour if the source is: stitched from panels, else the whole-image file."""
         try:
             files = self._panel_files(when)
             if files:
-                panels = []
-                for path in files:
-                    with Image.open(path) as im:
-                        panels.append(im.convert('L'))
+                panels = [self._open(path) for path in files]
                 entry = self.orders.get(when.isoformat())
                 return compose(panels, entry[0] if entry else None)
             name = self._whole_files().get(when)
             if name is None:
                 return None
-            with Image.open(os.path.join(self.dir, name)) as im:
-                return im.convert('L')
+            return self._open(os.path.join(self.dir, name))
         except Exception:
             return None
 
 
 class Strip(NamedTuple):
     date: date                # original publication date
-    image: Image.Image        # grayscale
+    image: Image.Image        # RGB for a colour strip, else grayscale
     position: int             # 0-based position within its arc
     total: int                # strips in the arc
     years: list               # publication years in the arc (sorted)

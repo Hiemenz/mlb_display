@@ -6,7 +6,10 @@ from datetime import date, datetime, timedelta
 import pytest
 from PIL import Image, ImageDraw
 
+sys.path.insert(0, 'scripts')
+import build_comic_cache as build
 import comic_prefs as cp
+import comic_stitch as cs
 import comic_web
 import fetch_comic as fc
 import image_comic as ic
@@ -91,8 +94,6 @@ def test_unreadable_panel_gives_no_strip(tmp_path):
 
 
 def test_build_script_saves_panels(tmp_path):
-    sys.path.insert(0, 'scripts')
-    import build_comic_cache as build
     folder = str(tmp_path / 'panels' / '1965-03-01')
     build.save_panels(folder, [_panel(), _panel()])
     build.save_panels(folder, [_panel()])                       # a rewrite leaves no stale panels
@@ -385,3 +386,50 @@ def test_flags_refuse_other_sites(client, headers):
 def test_flag_bad_requests(client):
     assert client.post('/comics/peanuts/strip/1965-03-01/flag', data={'kind': 'x'}).status_code == 400
     assert client.post('/comics/peanuts/strip/1999-01-01/flag', data={'kind': 'blocked'}).status_code == 404
+
+
+# --- colour ----------------------------------------------------------------------------
+
+def _color_png(w=120, h=80, fill=(40, 120, 220)):
+    import io
+    img = Image.new('RGB', (w, h), 'white')
+    ImageDraw.Draw(img).rectangle([10, 10, w - 10, h - 10], fill=fill, outline=(0, 0, 0))
+    buf = io.BytesIO()
+    img.save(buf, 'PNG')
+    return buf.getvalue()
+
+
+def test_colour_panels_stay_in_colour_from_build_to_phone(library, client):
+    import io
+    day = date(1998, 2, 22)
+    images, _ = cs.split_strip(day.isoformat(), {0: _color_png(), 1: _color_png()})
+    assert [i.mode for i in images] == ['RGB', 'RGB']
+    build.save_panels(str(library / 'peanuts' / 'panels' / day.isoformat()), images)
+    strip = fc.LocalCacheSource('peanuts').load(day)
+    assert strip.mode == 'RGB'
+    served = Image.open(io.BytesIO(client.get(f'/comics/peanuts/img/{day}').data))
+    assert served.mode == 'RGB' and (40, 120, 220) in [c for _, c in served.getcolors(100000)]
+    screen = ic.draw_comic_screen(fc.Strip(day, strip, 0, 1, [1998]), {})
+    assert screen.mode == '1'                                   # the e-ink screen stays black and white
+
+
+def test_a_tinted_or_rgb_encoded_scan_is_grayscale(tmp_path):
+    scan = _color_png(fill=(200, 196, 188))                     # yellowed paper
+    images, _ = cs.split_strip('1965-03-01', {0: scan})
+    assert images[0].mode == 'L'
+    (tmp_path / 'peanuts').mkdir()
+    (tmp_path / 'peanuts' / '1965-03-01.png').write_bytes(scan)
+    assert fc.LocalCacheSource('peanuts', str(tmp_path)).load(date(1965, 3, 1)).mode == 'L'
+
+
+def test_mixed_panels_stitch_in_colour():
+    gray, color = _panel(), Image.new('RGB', (60, 60), (220, 30, 30))
+    out = cs.compose([gray, color, gray])
+    assert out.mode == 'RGB' and out.getpixel((0, 0)) == (255, 255, 255)
+
+
+@pytest.mark.parametrize('n, fill, kept', [(12, (40, 120, 220), True), (13, (40, 120, 220), False),
+                                           (10, (0, 0, 0), False)])
+def test_only_colour_sundays_may_have_up_to_twelve_panels(n, fill, kept):
+    images, meta = cs.split_strip('1998-02-22', {i: _color_png(fill=fill) for i in range(n)})
+    assert (len(images) == n) is kept and ('skipped' in meta) is not kept
