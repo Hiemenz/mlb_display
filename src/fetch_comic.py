@@ -1,19 +1,18 @@
-"""Pick the "on this day" comic strip to show when there are no games.
+"""Pick which comic strip to show, and remember where each story has got to.
 
 This module deliberately contains NO downloader. Where strips come from is a
-`ComicSource`; the one that ships, `LocalCacheSource`, reads image files the
-user has put in a gitignored folder:
+`ComicSource`; the one that ships, `LocalCacheSource`, reads a gitignored folder:
 
-    data/comics/<comic>/YYYY-MM-DD.png      (.jpg / .jpeg / .gif also work)
+    data/comics/<comic>/panels/YYYY-MM-DD/NN.png   (scripts/build_comic_cache.py)
+    data/comics/<comic>/YYYY-MM-DD.png             (or .jpg/.jpeg/.gif, your own whole strips)
 
-so strips the user supplies, or a future licensed/permitted downloader writes
-there, just work. To plug in a different source, implement `dates_for` and
-`load` (see the `ComicSource` protocol) and pass it to `current_strip`.
+Panels are stitched when a strip is loaded, in the order
+config/comic_panel_order.yaml gives, so a new order applies without a rebuild.
 
-Selection is deterministic: one strip per calendar date chosen by a stable hash
-of that date (`comic_rotate_minutes: 0`, the default), or every strip published
-on this month/day rotating through the day every `comic_rotate_minutes` minutes.
-Each strip carries its original publication date.
+Strips play as story arcs, one strip after another. The place is saved in
+data/comic_progress.json and only moves when a strip has actually been on the
+screen (`mark_shown`), so nothing is skipped while the display is doing
+something else.
 """
 import hashlib
 import json
@@ -25,17 +24,38 @@ from typing import NamedTuple, Optional, Protocol
 
 from PIL import Image
 
+from comic_stitch import compose, parse_orders
+
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMICS_DIR = os.path.join(_REPO_ROOT, 'data', 'comics')   # gitignored
+ORDER_FILE = os.path.join(_REPO_ROOT, 'config', 'comic_panel_order.yaml')
+ORDERED_COMIC = 'peanuts'        # the comic ORDER_FILE describes
+PROGRESS_FILE = 'comic_progress.json'
+MIN_SUNDAY_PANELS = 4            # fewer means one composite image with its panels scrambled inside
 
 _FILE_RE = re.compile(r'^(\d{4})-(\d{2})-(\d{2})\.(png|jpe?g|gif)$', re.I)
+_DIR_RE = re.compile(r'^(\d{4})-(\d{2})-(\d{2})$')
+_orders_cache: dict = {}
+
+
+def load_orders(path=None):
+    """{'YYYY-MM-DD': (order, unsure)} from the reading-order file; {} when it can't be read."""
+    path = path or ORDER_FILE
+    try:
+        stamp = os.stat(path).st_mtime_ns
+        if _orders_cache.get(path, (None,))[0] != stamp:
+            with open(path) as f:
+                _orders_cache[path] = (stamp, parse_orders(f.read()))
+    except OSError:
+        return {}
+    return _orders_cache[path][1]
 
 
 class ComicSource(Protocol):
-    """Where strips come from. Implement these two methods to add a source."""
+    """Where strips come from. Implement these to add a source."""
 
-    def dates_for(self, month: int, day: int) -> list:
-        """Publication dates (datetime.date) of every strip on this month/day."""
+    def available(self) -> set:
+        """Publication dates (datetime.date) of every strip."""
         ...
 
     def load(self, when: date) -> Optional[Image.Image]:
@@ -43,56 +63,80 @@ class ComicSource(Protocol):
         ...
 
 
-class LocalCacheSource:
-    """Strips stored as data/comics/<comic>/YYYY-MM-DD.<ext>."""
+def _match_date(m):
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
 
-    def __init__(self, comic='peanuts', root=None):
+
+class LocalCacheSource:
+    """Strips stored under data/comics/<comic>/ as panel folders or whole images."""
+
+    def __init__(self, comic='peanuts', root=None, orders=None):
         self.comic = comic
         self.dir = os.path.join(root or COMICS_DIR, comic)
+        self.panels_dir = os.path.join(self.dir, 'panels')
+        if orders is None:
+            orders = load_orders() if comic == ORDERED_COMIC else {}
+        self.orders = orders
 
-    def _files(self):
+    @staticmethod
+    def _list(path):
         try:
-            return os.listdir(self.dir)
+            return os.listdir(path)
         except OSError:
             return []
 
-    def _path(self, when):
-        stem = when.isoformat()
-        for name in self._files():
-            if _FILE_RE.match(name) and name.startswith(stem + '.'):
-                return os.path.join(self.dir, name)
-        return None
-
-    def available(self):
-        """Every date that has a strip on disk (one directory listing)."""
-        out = set()
-        for name in self._files():
+    def _whole_files(self):
+        """{date: file name} for the whole-strip images."""
+        out = {}
+        for name in self._list(self.dir):
             m = _FILE_RE.match(name)
-            if m:
-                try:
-                    out.add(date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
-                except ValueError:
-                    continue
+            if m and (d := _match_date(m)):
+                out[d] = name
         return out
 
-    def dates_for(self, month, day):
-        found = set()
-        for name in self._files():
-            m = _FILE_RE.match(name)
-            if not m or (int(m.group(2)), int(m.group(3))) != (month, day):
-                continue
-            try:
-                found.add(date(int(m.group(1)), month, day))
-            except ValueError:
-                continue
-        return sorted(found)
+    def _panel_files(self, when):
+        folder = os.path.join(self.panels_dir, when.isoformat())
+        return [os.path.join(folder, n) for n in sorted(self._list(folder)) if n.endswith('.png')]
+
+    def available(self):
+        """Every date that has a strip on disk."""
+        out = set(self._whole_files())
+        for name in self._list(self.panels_dir):
+            m = _DIR_RE.match(name)
+            if m and (d := _match_date(m)):
+                out.add(d)
+        return out
+
+    def panel_count(self, when):
+        """Stored panels for `when`; 0 for a whole-image strip."""
+        return len(self._panel_files(when))
+
+    def is_checked(self, when):
+        """True when the panels have a reading order that fits them and isn't marked unsure."""
+        entry = self.orders.get(when.isoformat())
+        if entry is None or entry[1]:
+            return False
+        order = entry[0]
+        return sorted(order) == list(range(len(order))) and len(order) == self.panel_count(when)
 
     def load(self, when):
-        path = self._path(when)
-        if path is None:
-            return None
+        """The strip as a grayscale image: stitched from panels, else the whole-image file."""
         try:
-            with Image.open(path) as im:
+            files = self._panel_files(when)
+            if files:
+                panels = []
+                for path in files:
+                    with Image.open(path) as im:
+                        panels.append(im.convert('L'))
+                entry = self.orders.get(when.isoformat())
+                return compose(panels, entry[0] if entry else None)
+            name = self._whole_files().get(when)
+            if name is None:
+                return None
+            with Image.open(os.path.join(self.dir, name)) as im:
                 return im.convert('L')
         except Exception:
             return None
@@ -101,36 +145,26 @@ class LocalCacheSource:
 class Strip(NamedTuple):
     date: date                # original publication date
     image: Image.Image        # grayscale
-    position: int             # 0-based position among this date's strips
-    total: int                # how many strips exist for this month/day
-    years: list               # publication years of all of them (sorted)
-    note: str = ''            # extra caption, e.g. 'Day 3 of 7' or 'Nearest day'
-    label: str = ''           # prefix for the gutter's 'n of N' counter, e.g. 'Day' (arcs mode)
-    arc_start: Optional[_Date] = None   # first date of the arc being shown (arcs mode); keys the web page
+    position: int             # 0-based position within its arc
+    total: int                # strips in the arc
+    years: list               # publication years in the arc (sorted)
+    label: str = ''           # prefix for the gutter's 'n of N' counter, e.g. 'Day'
+    arc_start: Optional[_Date] = None   # first date of the arc being shown; keys the web page
+    cursor: str = 'daily'     # which saved place this strip belongs to: 'daily' or 'sunday'
+    slot: int = 0             # position in that playlist
 
 
-def pick_index(count, today, now, rotate_hours=0):
-    """Which of `count` strips to show.
-
-    rotate_hours <= 0: one strip all day (stable hash of today's date).
-    Otherwise: step through them every `rotate_hours` hours, keyed to the wall
-    clock so every cron tick in the same slot picks the same strip.
-    """
-    if count <= 0:
-        return 0
-    step = int((rotate_hours or 0) * 60)
-    if step >= 1:
-        minute_of_epoch = today.toordinal() * 1440 + now.hour * 60 + now.minute
-        return (minute_of_epoch // step) % count
-    digest = hashlib.sha256(today.isoformat().encode()).digest()
-    return int.from_bytes(digest[:4], 'big') % count
+class Item(NamedTuple):
+    """One playlist entry."""
+    date: date
+    position: int
+    arc: list                 # the arc's strip dates
 
 
 def load_prefs(comic, root=None):
-    """Optional hand-edited data/comics/<comic>/prefs.json.
+    """Optional data/comics/<comic>/prefs.json.
 
-        {"favorites": ["1966-10-31"], "blocked": ["1971-03-02"],
-         "tags": {"1966-10-31": ["halloween"], "1970-04-05": ["baseball"]}}
+        {"favorites": ["1966-10-31"], "blocked": ["1971-03-02"], "arcs": [...]}
 
     Missing or unreadable files mean no preferences. Dates are ISO strings.
     """
@@ -143,7 +177,8 @@ def load_prefs(comic, root=None):
     return data if isinstance(data, dict) else {}
 
 
-def _parse_dates(values):
+def parse_dates(values):
+    """The valid ISO dates in `values`, as a set."""
     out = set()
     for v in values or []:
         try:
@@ -151,15 +186,6 @@ def _parse_dates(values):
         except (TypeError, ValueError):
             continue
     return out
-
-
-def _week_anchor_year(years, today):
-    """A year for this ISO week, stable all week, so consecutive days come from
-    nearby publication years (Peanuts story arcs run several days)."""
-    iso = today.isocalendar()
-    digest = hashlib.sha256(f'{iso[0]}-{iso[1]}'.encode()).digest()
-    lo, hi = min(years), max(years)
-    return lo + int.from_bytes(digest[:4], 'big') % (hi - lo + 1)
 
 
 def arc_dates(arc):
@@ -206,168 +232,157 @@ def arc_start_from_code(code):
         return None
 
 
+def all_arcs(prefs):
+    """Every arc in prefs as a list of its dates, oldest first."""
+    return sorted((ds for ds in (arc_dates(a) for a in prefs.get('arcs') or []) if ds), key=lambda ds: ds[0])
+
+
 def find_arc(prefs, start):
     """(strip dates, previous arc start, next arc start) for the arc starting on `start`, or None."""
-    arcs = sorted(((ds[0], ds) for ds in (arc_dates(a) for a in prefs.get('arcs') or []) if ds), key=lambda t: t[0])
-    for i, (first, ds) in enumerate(arcs):
-        if first == start:
+    arcs = all_arcs(prefs)
+    for i, ds in enumerate(arcs):
+        if ds[0] == start:
             return ds, arcs[i - 1][0] if i else None, arcs[i + 1][0] if i + 1 < len(arcs) else None
     return None
 
 
-def _arc_index(prefs):
-    """{date: (day number, arc length)} for every day inside an arc in prefs['arcs'] (see comic_arcs)."""
-    index = {}
-    for arc in prefs.get('arcs') or []:
-        ds = arc_dates(arc)
-        for k, d in enumerate(ds):
-            index[d] = (k + 1, len(ds))
-    return index
+def _mix_key(when):
+    """A fixed shuffle key, so neighbouring arcs come from different years.
 
-
-def week_of_year(d):
-    """ISO week number 1-52 (the occasional week 53 folds into 52), so the year splits into 52 groups."""
-    return min(d.isocalendar()[1], 52)
-
-
-def _mixed_order(n):
-    """Indices 0..n-1 in an order whose neighbours are far apart (a golden-ratio stride).
-
-    Arcs sorted by date, taken in this order, put different years and decades side by
-    side, and every arc still comes up exactly once per pass.
+    It depends only on the arc's start date: adding or removing other arcs (new
+    reading orders, a blocked strip) doesn't reshuffle the ones already there.
     """
-    from math import gcd
-    stride = max(1, round(n * 0.618))
-    while gcd(stride, n) != 1:
-        stride += 1
-    return [(i * stride) % n for i in range(n)]
+    return hashlib.sha256(when.isoformat().encode()).digest()
 
 
-def _eligible(source, prefs, config):
-    """Predicate for a strip date: not blocked, in the cache, a favorite if favorites-only, a Sunday if sunday-only."""
-    blocked = _parse_dates(prefs.get('blocked'))
-    favs = _parse_dates(prefs.get('favorites')) if config.get('comic_favorites_only', False) else None
-    present = source.available() if hasattr(source, 'available') else None
-    sunday = config.get('comic_sunday_only', False)     # Sunday strips: biggest, best-laid-out
-
-    def ok(d):
-        return (d not in blocked and (favs is None or d in favs) and (present is None or d in present)
-                and (not sunday or d.weekday() == 6))
-    return ok
+def _arc_playlist(arcs, keep_day, keep_arc):
+    out = []
+    for arc in sorted(arcs, key=lambda ds: _mix_key(ds[0])):
+        days = [d for d in arc if keep_day(d)]
+        if days and keep_arc(days):
+            out += [Item(d, i, days) for i, d in enumerate(days)]
+    return out
 
 
-def arc_strip(config, now, source, prefs):
-    """Arcs mode: arcs from many years through the day, each played strip by strip, in order.
+def playlist(config, source, prefs):
+    """The weekday playlist: every eligible arc, strip by strip, in a mixed order.
 
-    Arcs come from prefs.json, with blocked, uncached and (if favorites-only) non-favorite
-    days dropped. `comic_arc_order` is 'mixed' (default: neighbouring arcs come from
-    different years) or 'chronological'. They are flattened into one playlist and one
-    strip shows per `comic_arc_minutes` slot (default 15). The slot counter is the
-    minutes since the epoch, so it runs on across midnight with no jump, many arcs play
-    through a day, and each shows its first strip to its last before the next begins.
-    `comic_arc_offset` shifts the start. Strip.position/.total are 'Day x of N' within
-    the arc. Sunday-only mode has no arcs (they are dailies), so it returns None.
+    Blocked strips are always dropped, as are non-favorites with `comic_favorites_only`.
+    With `comic_ordered_only` an arc plays only if every one of its remaining strips has
+    a checked reading order, so stories never have holes. If that leaves nothing (a
+    cache that wasn't rebuilt into panels), every arc plays and a warning is printed.
+    A comic with no arcs plays its strips oldest first.
     """
-    if config.get('comic_sunday_only', False):
-        return None
-    ok = _eligible(source, prefs, config)
-    arcs = sorted((ds for ds in ([d for d in arc_dates(a) if ok(d)] for a in prefs.get('arcs') or []) if ds),
-                  key=lambda ds: ds[0])
-    if not arcs:
-        return None
-    if config.get('comic_by_week', False):                  # only arcs that began in this week of the year
-        this_week = week_of_year(now.date())
-        arcs = [ds for ds in arcs if week_of_year(ds[0]) == this_week] or arcs
-    if config.get('comic_arc_order', 'mixed') != 'chronological':
-        arcs = [arcs[i] for i in _mixed_order(len(arcs))]
-    playlist = [(k, i) for k, ds in enumerate(arcs) for i in range(len(ds))]
-    step = max(1, int(config.get('comic_arc_minutes', 15)))
-    slot = (now.date().toordinal() * 1440 + now.hour * 60 + now.minute) // step + int(config.get('comic_arc_offset', 0))
-    for offset in range(len(playlist)):
-        k, i = playlist[(slot + offset) % len(playlist)]
-        ds = arcs[k]
-        image = source.load(ds[i])
-        if image is not None:
-            return Strip(ds[i], image, i, len(ds), sorted({d.year for d in ds}), label='Day', arc_start=ds[0])
-    return None
+    blocked = parse_dates(prefs.get('blocked'))
+    favorites = parse_dates(prefs.get('favorites')) if config.get('comic_favorites_only', False) else None
+    present = source.available()
+
+    def wanted(d):
+        return d not in blocked and (favorites is None or d in favorites)
+
+    arcs = all_arcs(prefs)
+    ordered_only = (config.get('comic_ordered_only', False)
+                    and config.get('comic_name', 'peanuts') == ORDERED_COMIC
+                    and hasattr(source, 'is_checked'))
+
+    def build(checked):
+        if arcs:
+            # A strip missing from the cache is a hole too, so it counts against a checked arc.
+            if checked:
+                return _arc_playlist(arcs, wanted, lambda ds: all(d in present and source.is_checked(d) for d in ds))
+            return _arc_playlist(arcs, lambda d: wanted(d) and d in present, lambda ds: True)
+        return [Item(d, 0, [d]) for d in sorted(present)
+                if wanted(d) and (not checked or source.is_checked(d))]
+
+    if ordered_only:
+        found = build(True)
+        if found:
+            return found
+        print('Comic: no fully checked arcs in the cache (rebuild it with build_comic_cache.py); showing unchecked strips')
+    return build(False)
 
 
-def _candidates(source, now, window, ok):
-    """(dates, note): this month/day's eligible strips, else the nearest day within `window` days that has some."""
-    for offset in range(window + 1):
-        for sign in ((1,) if offset == 0 else (1, -1)):
-            d = now.date() + timedelta(days=sign * offset)
-            dates = [x for x in source.dates_for(d.month, d.day) if ok(x)]
-            if dates:
-                return sorted(dates), ('' if offset == 0 else 'Nearest day')
-    return [], ''
+def sunday_playlist(config, source, prefs):
+    """Sunday strips fit to show: checked order and real separate panels, in a mixed order.
+
+    Always strict about the order, whatever `comic_ordered_only` says: many early
+    Sundays are one image with the panels scrambled inside it.
+    """
+    if not hasattr(source, 'is_checked'):
+        return []
+    blocked = parse_dates(prefs.get('blocked'))
+    favorites = parse_dates(prefs.get('favorites')) if config.get('comic_favorites_only', False) else None
+    days = [d for d in source.available()
+            if d.weekday() == 6 and d not in blocked and (favorites is None or d in favorites)
+            and source.panel_count(d) >= MIN_SUNDAY_PANELS and source.is_checked(d)]
+    return [Item(d, 0, [d]) for d in sorted(days, key=_mix_key)]
 
 
-def current_strip(config, now, source=None, tag=None, prefs=None):
-    """The Strip to show right now, or None when the source has nothing usable.
+def load_progress(comic):
+    """This comic's saved places: {'daily': {...}, 'sunday': {...}, 'shown': 'YYYY-MM-DD'}."""
+    from util import load_json_file
+    entry = (load_json_file(PROGRESS_FILE) or {}).get(comic)
+    return entry if isinstance(entry, dict) else {}
 
-    Selection (all optional, via config):
-      comic_mode 'day' (default) | 'week' | 'arc' | 'arcs'
-                                            arcs = many arcs a day from mixed years, each in order (see arc_strip)
-                                            week = same-ish year all week
-                                            arc  = week, but only days inside a story arc
-                                            (prefs.json 'arcs', built by scripts/build_comic_arcs.py)
-      comic_by_week                         split the archive by week of the year: strips (and, in
-                                            arcs mode, arcs) from this week number in any year
-      comic_fallback_days N (default 3)     nearest day when today has none
-      comic_tag / `tag`                     pick from prefs.json tagged dates
-      comic_favorites_only                  restrict to prefs.json favorites (every mode)
-    Blocked dates (prefs.json) are never shown, in any mode. Unreadable files are skipped,
-    falling through to the next strip in order.
+
+def next_index(items, place, now_ts, dwell_seconds):
+    """Which playlist entry is up, given the saved `place` (the last strip actually shown).
+
+    That strip stays up until `dwell_seconds` after it first appeared, then the one
+    after it is next. However long ago it was shown, nothing is skipped. If it has
+    since left the playlist, whatever now sits at its old position is next.
+    """
+    if not place:
+        return 0
+    for i, item in enumerate(items):
+        if item.date.isoformat() == place.get('date'):
+            held = 0 <= now_ts - place.get('since', 0) < dwell_seconds
+            return i if held else (i + 1) % len(items)
+    return int(place.get('index', 0)) % len(items)
+
+
+def current_strip(config, now, source=None, prefs=None, progress=None):
+    """The Strip to show now, or None when the source has nothing usable. Saves nothing.
+
+    On Sundays (`comic_sunday_strips`, default on) a checked Sunday strip is shown if
+    there is one; otherwise the next strip of the current arc. Unreadable strips are
+    skipped.
     """
     comic = config.get('comic_name', 'peanuts')
     source = source or LocalCacheSource(comic)
     prefs = load_prefs(comic) if prefs is None else prefs
-    tag = tag or config.get('comic_tag')
-    if config.get('comic_mode', 'day') == 'arcs' and not tag:
-        found = arc_strip(config, now, source, prefs)
-        if found is not None:
-            return found
-    ok = _eligible(source, prefs, config)
-    note = ''
-    dates = []
-    if tag:
-        tags = prefs.get('tags')
-        tags = tags if isinstance(tags, dict) else {}
-        want = str(tag).lower()
-        dates = sorted(d for d in _parse_dates(tags.keys())
-                       if ok(d) and want in [str(t).lower() for t in tags.get(d.isoformat()) or []])
-        note = str(tag).title() if dates else ''
-    if not dates and config.get('comic_by_week', False) and hasattr(source, 'available'):
-        this_week = week_of_year(now.date())                # every strip from this week of the year, any year
-        dates = sorted(d for d in source.available() if week_of_year(d) == this_week and ok(d))
-    if not dates:
-        window = max(0, int(config.get('comic_fallback_days', 3)))
-        dates, note = _candidates(source, now, window, ok)
-    result = _pick(config, now, source, prefs, dates, note, bool(tag))
-    if result is None and tag:                           # tagged strips missing: fall back to the plain day
-        return current_strip(dict(config, comic_tag=None), now, source, None, prefs)
-    return result
-
-
-def _pick(config, now, source, prefs, dates, note, tagged):
-    """Choose among `dates` by the configured mode and load the first strip that opens."""
-    if not dates:
+    progress = load_progress(comic) if progress is None else progress
+    cursor, items = 'daily', []
+    if now.weekday() == 6 and config.get('comic_sunday_strips', True):
+        cursor, items = 'sunday', sunday_playlist(config, source, prefs)
+    if not items:
+        cursor, items = 'daily', playlist(config, source, prefs)
+    if not items:
         return None
-    years = [d.year for d in dates]
-    mode = config.get('comic_mode', 'day')
-    if mode in ('week', 'arc') and not tagged:
-        arcs = _arc_index(prefs) if mode == 'arc' else {}
-        pool = [d for d in dates if d in arcs] or dates
-        anchor = _week_anchor_year([d.year for d in pool], now.date())
-        best = min(pool, key=lambda d: (abs(d.year - anchor), d))
-        start = dates.index(best)
-    else:
-        minutes = config.get('comic_rotate_minutes', config.get('comic_rotate_hours', 0) * 60)
-        start = pick_index(len(dates), now.date(), now, minutes / 60)
-    for offset in range(len(dates)):
-        i = (start + offset) % len(dates)
-        image = source.load(dates[i])
+    dwell = max(0, int(config.get('comic_arc_minutes', 25))) * 60
+    start = next_index(items, progress.get(cursor), now.timestamp(), dwell)
+    has_arcs = cursor == 'daily' and bool(prefs.get('arcs'))
+    for offset in range(len(items)):
+        i = (start + offset) % len(items)
+        item = items[i]
+        image = source.load(item.date)
         if image is not None:
-            return Strip(dates[i], image, i, len(dates), years, note)
+            return Strip(item.date, image, item.position, len(item.arc), sorted({d.year for d in item.arc}),
+                         label='Day' if has_arcs else '', arc_start=item.arc[0] if has_arcs else None,
+                         cursor=cursor, slot=i)
     return None
+
+
+def mark_shown(comic, strip, now):
+    """Save that `strip` is on the screen: the story moves on from here next time."""
+    from util import load_json_file, save_off_results
+    data = load_json_file(PROGRESS_FILE) or {}
+    entry = data.get(comic) if isinstance(data.get(comic), dict) else {}
+    day = strip.date.isoformat()
+    place = entry.get(strip.cursor) or {}
+    since = place.get('since') if place.get('date') == day else None
+    entry[strip.cursor] = {'date': day, 'index': strip.slot,
+                           'since': now.timestamp() if since is None else since}
+    entry['shown'] = day
+    data[comic] = entry
+    save_off_results(data, PROGRESS_FILE[:-len('.json')])

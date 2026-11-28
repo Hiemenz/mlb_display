@@ -12,10 +12,11 @@ from fetch_comic import COMICS_DIR, LocalCacheSource, load_prefs  # noqa: E402
 
 def report(comic='peanuts', root=None):
     src = LocalCacheSource(comic, root)
+    available = src.available()
     per_day = {}
     d = date(2024, 1, 1)           # a leap year: covers Feb 29
     while d.year == 2024:
-        per_day[(d.month, d.day)] = src.dates_for(d.month, d.day)
+        per_day[(d.month, d.day)] = sorted(x for x in available if (x.month, x.day) == (d.month, d.day))
         d += timedelta(days=1)
     all_dates = sorted(x for v in per_day.values() for x in v)
     empty = [md for md, v in per_day.items() if not v]
@@ -26,8 +27,8 @@ def report(comic='peanuts', root=None):
     lines.append(f'calendar days with no strip: {len(empty)} of {len(per_day)}')
     if empty:
         lines.append('  ' + ', '.join(f'{m:02d}-{dd:02d}' for m, dd in empty[:40]) + (' ...' if len(empty) > 40 else ''))
-    lines.append(f"favorites: {len(prefs.get('favorites') or [])}, blocked: {len(prefs.get('blocked') or [])}, "
-                 f"tagged: {len(prefs.get('tags') or {})}")
+    lines.append(f"checked reading order: {sum(src.is_checked(x) for x in all_dates)}")
+    lines.append(f"favorites: {len(prefs.get('favorites') or [])}, blocked: {len(prefs.get('blocked') or [])}")
     return '\n'.join(lines)
 
 

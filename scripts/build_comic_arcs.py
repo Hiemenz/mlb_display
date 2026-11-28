@@ -5,7 +5,7 @@ shards with HTTP range requests, so it downloads megabytes, not gigabytes:
 
     uv run --group comics python scripts/build_comic_arcs.py [--name peanuts] [--metadata meta.jsonl]
 
-Existing prefs.json keys (favorites, blocked, tags) are preserved.
+Existing prefs.json keys (favorites, blocked) are preserved.
 """
 import argparse
 import json
@@ -16,6 +16,7 @@ import requests
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src'))
 from comic_arcs import arcs_to_json, find_arcs, group_strips  # noqa: E402
+from comic_prefs import update_prefs  # noqa: E402
 from fetch_comic import COMICS_DIR  # noqa: E402
 
 API = 'https://huggingface.co/api/datasets/afmck/peanuts-opt-6.7b/parquet/default/train'
@@ -82,21 +83,10 @@ def main():
         rows = metadata_rows()
     arcs = find_arcs(group_strips(rows))
     path = os.path.join(COMICS_DIR, args.name, 'prefs.json')
-    prefs = {}
-    if os.path.exists(path):
-        try:
-            with open(path) as f:
-                prefs = json.load(f)
-            if not isinstance(prefs, dict):
-                raise ValueError('not a JSON object')
-        except (OSError, ValueError) as e:
-            sys.exit(f'{path} exists but cannot be read ({e}); fix or move it so favorites/blocked/tags are not lost')
-    prefs['arcs'] = arcs_to_json(arcs)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + '.tmp'
-    with open(tmp, 'w') as f:
-        json.dump(prefs, f, indent=1)
-    os.replace(tmp, path)
+    try:
+        update_prefs(args.name, lambda prefs: prefs.update(arcs=arcs_to_json(arcs)), COMICS_DIR)
+    except (OSError, ValueError) as e:
+        sys.exit(f'{path} exists but cannot be read ({e}); fix or move it so favorites/blocked are not lost')
     print(f'{len(arcs)} arcs -> {path}')
 
 

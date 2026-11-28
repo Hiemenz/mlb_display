@@ -24,12 +24,19 @@ def placeholder(aspect, height=200, panels=4):
     return im
 
 
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path, monkeypatch):
+    """Never read this machine's comic cache or saved place."""
+    monkeypatch.setattr(fc, 'COMICS_DIR', str(tmp_path / 'no-comics'))
+    monkeypatch.setattr('util._DATA_DIR', str(tmp_path / 'state'))
+
+
 class FakeSource:
     def __init__(self, dates, images=None):
         self._dates, self._images = dates, images or {}
 
-    def dates_for(self, month, day):
-        return [d for d in self._dates if (d.month, d.day) == (month, day)]
+    def available(self):
+        return set(self._dates)
 
     def load(self, when):
         return self._images.get(when)
@@ -51,8 +58,7 @@ def test_local_source_lists_and_loads(tmp_path):
     (root / 'notes.txt').write_text('x')
     (root / '1980-11-07.png').write_bytes(b'not an image')
     src = fc.LocalCacheSource('peanuts', root=str(tmp_path))
-    assert src.dates_for(11, 7) == [date(1963, 11, 7), date(1971, 11, 7), date(1980, 11, 7)]
-    assert src.dates_for(2, 29) == []
+    assert sorted(src.available()) == [date(1963, 11, 7), date(1971, 11, 7), date(1971, 11, 8), date(1980, 11, 7)]
     assert src.load(date(1963, 11, 7)).mode == 'L'
     assert src.load(date(1980, 11, 7)) is None      # unreadable
     assert src.load(date(1950, 1, 1)) is None       # missing
@@ -60,37 +66,15 @@ def test_local_source_lists_and_loads(tmp_path):
 
 def test_local_source_missing_directory(tmp_path):
     src = fc.LocalCacheSource('nope', root=str(tmp_path))
-    assert src.dates_for(11, 7) == []
+    assert src.available() == set() and src.load(date(1963, 11, 7)) is None
 
 
 # --- selection ------------------------------------------------------------------
 
-def test_pick_index_one_per_day_is_stable_and_in_range():
-    a = fc.pick_index(50, date(2026, 11, 7), datetime(2026, 11, 7, 1, 0))
-    b = fc.pick_index(50, date(2026, 11, 7), datetime(2026, 11, 7, 23, 59))
-    assert a == b and 0 <= a < 50
-    assert fc.pick_index(0, date(2026, 11, 7), NOW) == 0
-    days = {fc.pick_index(50, date(2026, 11, d), NOW) for d in range(1, 29)}
-    assert len(days) > 5     # different days pick different strips
 
 
-def test_pick_index_rotates_on_the_clock():
-    kw = dict(count=5, today=date(2026, 11, 7), rotate_hours=2)
-    h0 = fc.pick_index(now=datetime(2026, 11, 7, 10, 0), **kw)
-    assert fc.pick_index(now=datetime(2026, 11, 7, 11, 59), **kw) == h0
-    assert fc.pick_index(now=datetime(2026, 11, 7, 12, 0), **kw) == (h0 + 1) % 5
 
 
-def test_current_strip_carries_original_date_and_skips_bad_files():
-    ds = [date(1963, 11, 7), date(1971, 11, 7), date(1980, 11, 7)]
-    imgs = {d: placeholder(3.5) for d in ds}
-    s = fc.current_strip({}, NOW, FakeSource(ds, imgs))
-    assert s.date in ds and s.total == 3 and s.years == [1963, 1971, 1980]
-    assert ds[s.position] == s.date
-    only_last = FakeSource(ds, {ds[2]: placeholder(3.5)})       # others unreadable
-    assert fc.current_strip({}, NOW, only_last).date == ds[2]
-    assert fc.current_strip({}, NOW, FakeSource(ds, {})) is None
-    assert fc.current_strip({}, NOW, FakeSource([], {})) is None
 
 
 def test_current_strip_default_source_is_local_cache(tmp_path):
@@ -313,15 +297,6 @@ def test_no_title_bar_and_border_is_trimmed():
     assert ic.strip_layout(trimmed.size)[2] > ic.strip_layout(art.size)[2] * 0.99
 
 
-def test_sunday_only_filters_to_sunday_strips():
-    sun, mon = date(1963, 11, 7), date(1971, 11, 7)
-    assert sun.weekday() == 3 and mon.weekday() == 6   # sanity: 1971-11-07 was a Sunday
-    ds = [sun, mon]
-    src = FakeSource(ds, {d: placeholder(1.8) for d in ds})
-    assert fc.current_strip({'comic_sunday_only': True}, NOW, src).date == mon
-    assert fc.current_strip({'comic_sunday_only': True}, NOW,
-                            FakeSource([sun], {sun: placeholder(1.8)})) is None
-    assert fc.current_strip({}, NOW, FakeSource([sun], {sun: placeholder(1.8)})).date == sun
 
 
 def test_offseason_baseball_off_skips_final_and_replay():
@@ -374,14 +349,6 @@ def test_comic_failure_falls_through():
         main._show_idle_screen({'timezone': 'UTC', 'idle_comic_rotation': True, 'offseason_baseball': False})
 
 
-def test_rotate_minutes_steps_every_half_hour():
-    ds = [date(1950 + i, 11, 7) for i in range(4)]
-    src = FakeSource(ds, {d: placeholder(3.5) for d in ds})
-    cfg = {'comic_rotate_minutes': 30}
-    a = fc.current_strip(cfg, datetime(2026, 11, 7, 10, 0), src).position
-    b = fc.current_strip(cfg, datetime(2026, 11, 7, 10, 29), src).position
-    c = fc.current_strip(cfg, datetime(2026, 11, 7, 10, 30), src).position
-    assert a == b and c == (a + 1) % 4
 
 
 # --- selection features: fallback, week mode, prefs, tags ----------------------
@@ -391,50 +358,16 @@ def _src(*ymd):
     return FakeSource(ds, {d: placeholder(3.5, 40) for d in ds})
 
 
-def test_fallback_to_nearest_day_with_note():
-    src = _src((1966, 11, 8), (1970, 11, 5))
-    s = fc.current_strip({}, datetime(2026, 11, 7, 10), src, prefs={})
-    assert s.date == date(1966, 11, 8) and s.note == 'Nearest day'
 
 
-def test_fallback_disabled_or_out_of_range():
-    src = _src((1966, 11, 20))
-    assert fc.current_strip({'comic_fallback_days': 0}, datetime(2026, 11, 7), src, prefs={}) is None
-    assert fc.current_strip({}, datetime(2026, 11, 7), src, prefs={}) is None
 
 
-def test_blocked_and_favorites_only():
-    src = _src((1960, 11, 7), (1970, 11, 7))
-    prefs = {'blocked': ['1960-11-07', 'bad'], 'favorites': ['1970-11-07']}
-    s = fc.current_strip({}, datetime(2026, 11, 7), src, prefs=prefs)
-    assert s.date == date(1970, 11, 7)
-    assert fc.current_strip({'comic_favorites_only': True}, datetime(2026, 11, 7), src, prefs=prefs).date.year == 1970
-    assert fc.current_strip({'comic_favorites_only': True}, datetime(2026, 11, 7), src,
-                            prefs={'favorites': []}) is None
 
 
-def test_week_mode_stays_near_one_year_all_week():
-    src = _src(*[(y, 11, d) for y in (1955, 1975, 1995) for d in range(2, 9)])
-    cfg = {'comic_mode': 'week'}
-    years = {fc.current_strip(cfg, datetime(2026, 11, d), src, prefs={}).date.year for d in range(2, 9)}
-    assert len(years) <= 2
-    s = fc.current_strip(cfg, datetime(2026, 11, 4), src, prefs={})   # a Wednesday
-    assert s.note == ''
 
 
-def test_tag_selects_across_whole_archive():
-    src = _src((1966, 10, 31), (1970, 4, 5))
-    prefs = {'tags': {'1970-04-05': ['baseball'], '1966-10-31': ['halloween'], 'x': ['baseball']}}
-    s = fc.current_strip({'comic_tag': 'baseball'}, datetime(2026, 11, 7), src, prefs=prefs)
-    assert s.date == date(1970, 4, 5) and s.note == 'Baseball'
-    s = fc.current_strip({}, datetime(2026, 10, 31), src, tag='nope', prefs=prefs)
-    assert s.date == date(1966, 10, 31) and s.note == ''
 
 
-def test_unloadable_strips_skipped_in_week_mode():
-    src = FakeSource([date(1960, 11, 7), date(1970, 11, 7)], {date(1970, 11, 7): placeholder(3.5, 40)})
-    assert fc.current_strip({'comic_mode': 'week'}, datetime(2026, 11, 7), src, prefs={}).date.year == 1970
-    assert fc.current_strip({}, datetime(2026, 11, 7), FakeSource([date(1960, 11, 7)]), prefs={}) is None
 
 
 def test_load_prefs(tmp_path):
@@ -451,21 +384,26 @@ def test_load_prefs(tmp_path):
 def test_caption_years_ago_and_note():
     assert ic._years_ago(date(1966, 11, 8), {'comic_today': date(2026, 11, 7)}) == 59
     assert ic._years_ago(date(1966, 11, 7), {'comic_today': date(2026, 11, 7)}) == 60
-    s = fc.Strip(date(1966, 11, 7), placeholder(3.5, 40), 0, 1, [1966], 'Day 2 of 7')
+    s = fc.Strip(date(1966, 11, 7), placeholder(3.5, 40), 1, 7, [1966], 'Day')
     assert ic.draw_comic_screen(s, {'comic_today': date(2026, 11, 7)}).size == (800, 480)
 
 
 def test_cli_no_strip(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ic, 'current_strip', lambda *a, **k: None)
-    assert ic.main(['2026-10-31', str(tmp_path / 'o.png')]) == 1
+    assert ic.main([str(tmp_path / 'o.png')]) == 1
     assert 'no strip' in capsys.readouterr().out
 
 
 def test_cli_success(tmp_path, monkeypatch):
+    _write(tmp_path / 'peanuts' / '1966-10-31.png')
+    monkeypatch.setattr(fc, 'COMICS_DIR', str(tmp_path))
+    dated = tmp_path / 'd.png'
+    assert ic.main([str(dated), '--date', '1966-10-31']) == 0 and dated.exists()
+    assert ic.main([str(dated), '--date', '1966-11-01']) == 1
     s = fc.Strip(date(1966, 10, 31), placeholder(3.5, 40), 0, 1, [1966])
     monkeypatch.setattr(ic, 'current_strip', lambda *a, **k: s)
     out = tmp_path / 'o.png'
-    assert ic.main(['2026-10-31', str(out), '--mode', 'week']) == 0 and out.exists()
+    assert ic.main([str(out)]) == 0 and out.exists()
 
 
 def test_cache_report(tmp_path):
@@ -517,13 +455,6 @@ def test_resolve_morning_comic_block(monkeypatch):
 
 # --- arc mode ----------------------------------------------------------------------
 
-def test_arc_mode_prefers_days_inside_an_arc():
-    src = _src(*[(y, 11, 7) for y in (1955, 1975, 1995)])
-    prefs = {'arcs': [{'start': '1975-11-05', 'end': '1975-11-09'}, {'start': 'x', 'end': 'y'}, {'bad': 1}]}
-    s = fc.current_strip({'comic_mode': 'arc'}, datetime(2026, 11, 7), src, prefs=prefs)
-    assert s.date.year == 1975 and s.note == ''
-    s = fc.current_strip({'comic_mode': 'arc'}, datetime(2026, 11, 7), src, prefs={})
-    assert s.note == '' and s.date.month == 11
 
 
 # --- arc detection (comic_arcs) -------------------------------------------------------
@@ -739,50 +670,14 @@ def test_arc_dates_variants():
     assert fc.arc_dates({'start': 'x', 'end': 'y'}) == [] and fc.arc_dates('junk') == []
 
 
-def test_arc_index_counts_real_strips_not_sundays():
-    idx = fc._arc_index(_arc_prefs())
-    assert idx[date(1960, 3, 7)] == (3, 3) and idx[date(1970, 1, 6)] == (2, 3)
 
 
-def test_arcs_mode_plays_every_arc_in_order_through_the_day():
-    cfg = {'comic_mode': 'arcs', 'comic_arc_minutes': 60}
-    day = datetime(2026, 11, 7, 0, 0)
-    seen = []
-    for hour in range(24):
-        s = fc.current_strip(cfg, day.replace(hour=hour), _arc_src(), prefs=_arc_prefs())
-        seen.append((s.date, s.position + 1, s.total))
-    # the playlist is 1960's 3-strip arc then 1970's 3-strip arc, repeating: strips 1..3 in order each time
-    assert [p for _, p, _ in seen] == [1, 2, 3] * 8
-    assert {d.year for d, _, _ in seen} == {1960, 1970}                      # many arcs in one day
-    for start in range(0, 24, 3):
-        trio = [d for d, _, _ in seen[start:start + 3]]
-        assert trio == sorted(trio) and len({d.year for d in trio}) == 1     # each arc plays whole, in order
 
 
-def test_arcs_mode_continues_across_midnight():
-    cfg = {'comic_mode': 'arcs', 'comic_arc_minutes': 60}
-    last = fc.current_strip(cfg, datetime(2026, 11, 7, 23, 0), _arc_src(), prefs=_arc_prefs())
-    first = fc.current_strip(cfg, datetime(2026, 11, 8, 0, 0), _arc_src(), prefs=_arc_prefs())
-    assert first.position == (last.position + 1) % 3          # the very next strip: no jump at midnight
 
 
-def test_arcs_mode_fallbacks():
-    cfg = {'comic_mode': 'arcs', 'comic_arc_offset': 1, 'comic_arc_minutes': 0}   # 0 is clamped to 1 minute
-    assert fc.current_strip(cfg, NOW, _arc_src(), prefs=_arc_prefs()) is not None
-    # no arcs in prefs -> normal on-this-day selection
-    s = fc.current_strip({'comic_mode': 'arcs'}, datetime(2026, 1, 5), _arc_src(), prefs={})
-    assert s.date == date(1970, 1, 5)
-    # arcs whose strips never load -> falls through to the normal path too
-    empty = FakeSource([date(1970, 1, 5)], {})
-    assert fc.current_strip({'comic_mode': 'arcs'}, datetime(2026, 1, 5), empty, prefs=_arc_prefs()) is None
 
 
-def test_arcs_mode_counter_reads_day_x_of_n():
-    s = fc.current_strip({'comic_mode': 'arcs'}, datetime(2026, 11, 7, 1), _arc_src(), prefs=_arc_prefs())
-    assert s.label == 'Day' and s.position == 1
-    img = ic.draw_comic_screen(s, {})
-    plain = ic.draw_comic_screen(s._replace(label=''), {})
-    assert img.tobytes() != plain.tobytes()          # 'Day ' lengthens the gutter counter
 
 
 # --- QR code + web server -----------------------------------------------------------------
@@ -793,16 +688,16 @@ def _arc_strip_obj(aspect=3.5, arc_start=date(1970, 1, 5)):
 
 def test_arc_url_variants(monkeypatch):
     s = _arc_strip_obj()
-    cfg = {'comic_qr_host': 'pi.local', 'config_server_port': 9000}
+    cfg = {'comic_qr_host': 'pi.local', 'comic_server_port': 9000}
     code = fc.arc_code(date(1970, 1, 5))
     assert ic.arc_url(cfg, s) == f'HTTP://PI.LOCAL:9000/A/{code}'
-    assert ic.arc_url({'comic_qr_host': 'h', 'comic_name': 'garfield'}, s) == f'HTTP://H:8080/A/{code}/GARFIELD'
+    assert ic.arc_url({'comic_qr_host': 'h', 'comic_name': 'garfield'}, s) == f'HTTP://H:8081/A/{code}/GARFIELD'
     old = s._replace(arc_start=date(1949, 12, 31))      # no short code before 1950: fall back to the date link
-    assert ic.arc_url({'comic_qr_host': 'h', 'comic_name': 'garfield'}, old) == 'http://h:8080/arc/1949-12-31?comic=garfield'
+    assert ic.arc_url({'comic_qr_host': 'h', 'comic_name': 'garfield'}, old) == 'http://h:8081/arc/1949-12-31?comic=garfield'
     assert ic.arc_url(cfg, old) == 'http://pi.local:9000/arc/1949-12-31'
     assert ic.arc_url(cfg, s._replace(arc_start=None)) is None
     monkeypatch.setattr(ic, 'get_lan_ip', lambda: '192.0.2.1')
-    assert ic.arc_url({}, s).startswith('HTTP://192.0.2.1:8080/')
+    assert ic.arc_url({}, s).startswith('HTTP://192.0.2.1:8081/')
 
 
 def test_get_lan_ip_real_and_failing(monkeypatch):
@@ -872,14 +767,6 @@ def _client(tmp_path, monkeypatch, arcs=True):
     return app.test_client()
 
 
-def test_arc_page_lists_strips_in_order(tmp_path, monkeypatch):
-    c = _client(tmp_path, monkeypatch)
-    r = c.get('/arc/1970-01-05')
-    html = r.get_data(as_text=True)
-    assert r.status_code == 200 and 'Day 1 of 2' in html and 'Day 2 of 2' in html
-    assert html.index('1970-01-05') < html.index('1970-01-06')
-    assert 'Next arc' in html and 'Previous arc' not in html
-    assert 'Previous arc' in c.get('/arc/1971-02-01').get_data(as_text=True)
 
 
 def test_arc_code_round_trip_and_invalid():
@@ -894,17 +781,6 @@ def test_arc_code_round_trip_and_invalid():
         assert fc.arc_start_from_code(bad) is None
 
 
-def test_short_arc_route_matches_long_page(tmp_path, monkeypatch):
-    c = _client(tmp_path, monkeypatch)
-    code = fc.arc_code(date(1970, 1, 5))
-    long_html = c.get('/arc/1970-01-05').get_data(as_text=True)
-    for url in (f'/a/{code}', f'/a/{code.lower()}', f'/a/{code}/PEANUTS'):
-        r = c.get(url)
-        assert r.status_code == 200 and r.get_data(as_text=True) == long_html
-    assert c.get(f'/a/{fc.arc_code(date(1999, 1, 1))}').status_code == 404    # not an arc start
-    assert c.get('/a/!!').status_code == 404
-    assert c.get(f'/a/{code}/..%2Fetc').status_code in (400, 404)
-    assert c.get(f'/a/{code}/GARFIELD').status_code == 404                     # no such comic: no prefs
 
 
 def test_qr_for_arc_url_is_alphanumeric_and_compact():
@@ -914,20 +790,8 @@ def test_qr_for_arc_url_is_alphanumeric_and_compact():
     assert ic.qr_image(url).size[0] == (29 + 4) * 3        # 29 modules + quiet zone at 3 px
 
 
-def test_arc_page_errors(tmp_path, monkeypatch):
-    c = _client(tmp_path, monkeypatch)
-    assert c.get('/arc/1999-01-01').status_code == 404          # not an arc start
-    assert c.get('/arc/not-a-date').status_code == 404
-    assert c.get('/arc/1970-01-05?comic=../etc').status_code == 400
 
 
-def test_strip_image_served_and_validated(tmp_path, monkeypatch):
-    c = _client(tmp_path, monkeypatch)
-    r = c.get('/comic/img/1970-01-05')
-    assert r.status_code == 200 and r.data[:4] == b'\x89PNG'
-    assert c.get('/comic/img/1999-01-01').status_code == 404
-    assert c.get('/comic/img/xx').status_code == 404
-    assert c.get('/comic/img/1970-01-05?comic=a%2Fb').status_code == 400
 
 
 def test_config_server_registers_comic_blueprint():
@@ -945,91 +809,20 @@ def test_find_arc_neighbors():
 
 # --- review fixes -----------------------------------------------------------------------
 
-def test_arcs_mode_default_step_is_fifteen_minutes():
-    cfg = {'comic_mode': 'arcs'}
-    seen = [fc.current_strip(cfg, datetime(2026, 11, 7, 10, m), _arc_src(), prefs=_arc_prefs()).position for m in (0, 15, 30, 45)]
-    assert seen == [(seen[0] + k) % 3 for k in range(4)]
 
 
-def test_arcs_step_not_dividing_a_day_does_not_repeat_at_midnight():
-    cfg = {'comic_mode': 'arcs', 'comic_arc_minutes': 7}
-    a = fc.current_strip(cfg, datetime(2026, 11, 7, 23, 59), _arc_src(), prefs=_arc_prefs())
-    b = fc.current_strip(cfg, datetime(2026, 11, 8, 0, 0), _arc_src(), prefs=_arc_prefs())
-    assert a is not None and b is not None
-    c = fc.current_strip(cfg, datetime(2026, 11, 8, 0, 7), _arc_src(), prefs=_arc_prefs())
-    assert (c.position - b.position) % 3 == 1
 
 
-def test_mixed_order_spreads_years_and_visits_every_arc_once():
-    order = fc._mixed_order(10)
-    assert sorted(order) == list(range(10))
-    assert all(abs(a - b) >= 3 for a, b in zip(order, order[1:]))   # neighbours are far apart in the date-sorted list
-    assert fc._mixed_order(1) == [0] and sorted(fc._mixed_order(7)) == list(range(7))
 
 
-def _many_arcs():
-    ds, prefs = [], {'arcs': []}
-    for k in range(6):
-        year = 1950 + k * 8
-        days = [date(year, 3, 2 + j) for j in range(3)]
-        ds += days
-        prefs['arcs'].append({'start': days[0].isoformat(), 'end': days[-1].isoformat(), 'dates': [d.isoformat() for d in days]})
-    return FakeSource(ds, {d: placeholder(3.5, 40) for d in ds}), prefs
 
 
-def test_arcs_mode_mixes_years_within_a_day_and_chronological_option():
-    src, prefs = _many_arcs()
-    def years(cfg):
-        out = []
-        for q in range(24):
-            s = fc.current_strip(cfg, datetime(2026, 11, 7, 6 + q // 4, (q % 4) * 15), src, prefs=prefs)
-            out.append(s.date.year)
-        return out
-    mixed = years({'comic_mode': 'arcs'})
-    chrono = years({'comic_mode': 'arcs', 'comic_arc_order': 'chronological'})
-    assert len(set(mixed)) >= 5 and len(set(chrono)) >= 5
-    first_arc = [mixed[i] for i in range(0, 24, 3)]
-    assert max(abs(a - b) for a, b in zip(first_arc, first_arc[1:])) >= 16        # decades apart
-    descents = sum(b < a for a, b in zip(chrono, chrono[1:]))
-    assert descents <= 1                                                           # chronological: only the wrap-around goes back
 
 
-def test_arcs_mode_honours_blocked_favorites_cache_and_sunday_only():
-    src, prefs = _many_arcs()
-    now = datetime(2026, 11, 7, 10)
-    prefs = dict(prefs, blocked=[d.isoformat() for d in (date(1950, 3, 2), date(1950, 3, 3), date(1950, 3, 4))])
-    seen = {fc.current_strip({'comic_mode': 'arcs'}, now.replace(hour=h, minute=m), src, prefs=prefs).date
-            for h in range(24) for m in (0, 15, 30, 45)}
-    assert not any(d.year == 1950 for d in seen) and seen
-    only = dict(prefs, favorites=['1966-03-02'])
-    fav = [fc.current_strip({'comic_mode': 'arcs', 'comic_favorites_only': True}, now.replace(hour=h), src, prefs=only)
-           for h in range(24)]
-    assert {s.date for s in fav} == {date(1966, 3, 2)} and {s.total for s in fav} == {1}      # counter reflects what is eligible
-    assert fc.arc_strip({'comic_sunday_only': True}, now, src, prefs) is None
-    src.available = lambda: {date(1958, 3, 2)}                                                # only one strip actually cached
-    s = fc.current_strip({'comic_mode': 'arcs'}, now, src, prefs=prefs)
-    assert s.date == date(1958, 3, 2) and s.total == 1
 
 
-def test_filters_apply_before_nearest_day_search():
-    src = _src((1966, 11, 6), (1966, 11, 7), (1971, 11, 8))
-    now = datetime(2026, 11, 7, 10)                                   # a Saturday in 2026; Sunday strips are 1966-11-06
-    assert fc.current_strip({'comic_sunday_only': True}, now, src, prefs={}).date == date(1966, 11, 6)
-    prefs = {'favorites': ['1971-11-08']}
-    assert fc.current_strip({'comic_favorites_only': True}, now, src, prefs=prefs).date == date(1971, 11, 8)
 
 
-def test_tag_mode_falls_back_and_tolerates_bad_tags():
-    src = _src((1966, 11, 7))
-    now = datetime(2026, 11, 7, 10)
-    # tagged date is not in the source -> plain on-this-day strip instead of nothing
-    s = fc.current_strip({'comic_tag': 'halloween'}, now, src, prefs={'tags': {'1966-10-31': ['halloween']}})
-    assert s.date == date(1966, 11, 7)
-    # a malformed tags value does not raise; matching ignores case
-    assert fc.current_strip({'comic_tag': 'x'}, now, src, prefs={'tags': ['oops']}).date == date(1966, 11, 7)
-    src2 = _src((1966, 10, 31), (1970, 4, 5))
-    s = fc.current_strip({'comic_tag': 'HALLOWEEN'}, now, src2, prefs={'tags': {'1966-10-31': ['Halloween']}})
-    assert s.date == date(1966, 10, 31)
 
 
 def test_years_ago_singular_and_local_date():
@@ -1037,7 +830,7 @@ def test_years_ago_singular_and_local_date():
     s = fc.Strip(date(1965, 11, 8), placeholder(3.5, 40), 0, 1, [1965])
     seen = {}
     from unittest.mock import patch as _patch
-    with _patch.object(ic, 'draw_comic_screen', lambda strip, cfg: seen.setdefault('cfg', cfg)), \
+    with _patch.object(ic, 'draw_comic_screen', lambda strip, cfg: seen.update(cfg=cfg) or Image.new('1', (1, 1))), \
             _patch.object(ic, 'current_strip', lambda *a, **k: s):
         ic.comic_idle_image({'idle_comic_rotation': True}, datetime(2026, 11, 7, 23, 50), replay_running=lambda pid: False,
                             load=lambda name: {}, all_blocks=True)
@@ -1051,7 +844,7 @@ def test_cache_report_tolerates_null_prefs(tmp_path):
     import comic_cache_report as r
     _write(tmp_path / 'peanuts' / '1966-10-31.png')
     (tmp_path / 'peanuts' / 'prefs.json').write_text(json.dumps({'favorites': None, 'blocked': None, 'tags': None}))
-    assert 'favorites: 0, blocked: 0, tagged: 0' in r.report('peanuts', str(tmp_path))
+    assert 'favorites: 0, blocked: 0' in r.report('peanuts', str(tmp_path))
 
 
 def test_local_source_available(tmp_path):
@@ -1086,58 +879,3 @@ def test_snoopy_head_has_ink_and_white_face_and_logo_sits_mid_code():
 
 
 # --- week-of-year split + body logo ----------------------------------------------------
-
-def test_week_of_year_folds_53_into_52():
-    assert fc.week_of_year(date(2026, 1, 5)) == 2
-    assert date(2020, 12, 31).isocalendar()[1] == 53 and fc.week_of_year(date(2020, 12, 31)) == 52
-
-
-class _WeekSource(FakeSource):
-    def available(self):
-        return set(self._dates)
-
-
-def test_by_week_shows_strips_from_this_week_number_in_any_year():
-    # 1960-01-26 and 1971-01-27 are week 4; 1960-03-01 and 1971-07-04 are not (2026-01-22 is week 4 too)
-    ds = [date(1960, 1, 26), date(1971, 1, 27), date(1960, 3, 1), date(1971, 7, 4)]
-    src = _WeekSource(ds, {d: placeholder(3.5, 40) for d in ds})
-    now = datetime(2026, 1, 22, 10)
-    assert fc.week_of_year(now.date()) == 4
-    seen = set()
-    for day in range(19, 26):
-        s = fc.current_strip({'comic_by_week': True}, datetime(2026, 1, day, 10), src, prefs={})
-        seen.add(s.date)
-    assert seen <= {date(1960, 1, 26), date(1971, 1, 27)} and seen
-    # a source with no listing, or no strips that week, falls back to the on-this-day strips
-    assert fc.current_strip({'comic_by_week': True}, datetime(2026, 7, 4, 10), src, prefs={}).date == date(1971, 7, 4)
-    plain = FakeSource([date(1960, 1, 22)], {date(1960, 1, 22): placeholder(3.5, 40)})
-    assert fc.current_strip({'comic_by_week': True}, now, plain, prefs={}).date == date(1960, 1, 22)
-
-
-def test_by_week_arcs_only_from_this_week_with_fallback():
-    src, prefs = _many_arcs()                       # six arcs, each starting March 2 (week 10 in those years)
-    in_week = {fc.current_strip({'comic_mode': 'arcs', 'comic_by_week': True}, datetime(2026, 3, 9, h, m), src, prefs=prefs).date
-               for h in range(24) for m in (0, 30)}
-    assert in_week
-    prefs['arcs'][0] = {'start': '1950-06-05', 'end': '1950-06-07', 'dates': ['1950-06-05', '1950-06-06', '1950-06-07']}
-    wk = fc.week_of_year(date(1958, 3, 2))
-    got = {fc.week_of_year(fc.current_strip({'comic_mode': 'arcs', 'comic_by_week': True}, datetime(2026, 3, 9, h), src, prefs=prefs).arc_start)
-           for h in range(24)}
-    assert got <= {wk, fc.week_of_year(date(1950, 6, 5))} and wk in got
-    only_june = {fc.week_of_year(fc.current_strip({'comic_mode': 'arcs', 'comic_by_week': True}, datetime(2026, 9, 14, h), src, prefs=prefs).arc_start)
-                 for h in range(24)}                # no arc began that week -> falls back to every arc
-    assert only_june
-
-
-def test_body_logo_is_bigger_code_and_scales_with_module():
-    body = ic.snoopy_body(40, 32)
-    assert body.size == (40, 32) and body.mode == '1'
-    px = list(body.convert('L').getdata())
-    assert 0.1 < px.count(0) / len(px) < 0.5
-    url = 'http://h:8080/arc/1970-01-05'
-    head, full = ic.qr_image(url, logo='head'), ic.qr_image(url, logo='body')
-    assert full.size == head.size                            # both default to 3 px modules
-    assert ic.qr_image(url, logo='body', module=2).size[0] == head.size[0] // 3 * 2
-    assert ic.qr_image(url, logo=False).size[0] < head.size[0]
-    cfg = {'comic_qr': True, 'comic_qr_host': 'h', 'comic_qr_logo': 'body', 'comic_qr_module': 2}
-    assert ic.draw_comic_screen(_arc_strip_obj(), cfg).size == (800, 480)

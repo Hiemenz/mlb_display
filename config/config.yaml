@@ -322,14 +322,16 @@ idle_comic_rotation: true
 free_agent_idle_blocks: [0, 2]
 free_agent_show_hours: 48
 comic_idle_blocks: [1, 3]
-comic_sunday_only: false
-# comic_mode: arcs plays whole story arcs (prefs.json 'arcs') strip by strip, counter
-# 'Day x of N'; day = every strip for today's date across years, counter 'x of N'.
-comic_mode: arcs
-# arcs mode: a new strip of the current arc every 30 minutes.
-comic_arc_minutes: 30
-# day/week mode: step through every strip for today's date, a new one every 30 minutes (0 = one strip all day).
-comic_rotate_minutes: 30
+# Comics play whole story arcs (prefs.json 'arcs') strip by strip, 'Day x of N'. The
+# story only moves on after a strip has been on screen: once it has been up for
+# comic_arc_minutes, the next one follows the next time the comic is shown.
+comic_arc_minutes: 25
+# Only arcs whose every strip has a checked order in config/comic_panel_order.yaml.
+comic_ordered_only: true
+# On Sundays show a Sunday strip, when one has a checked order (else the arc goes on).
+comic_sunday_strips: true
+# Web pages for browsing every strip: uv run python src/comic_web.py
+comic_server_port: 8081
 offseason_replays_per_day: 2
 offseason_replay_step_minutes: 5
 offseason_replay_delay_seconds: 30

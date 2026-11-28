@@ -1,0 +1,14 @@
+{% extends "comics/base.html" %}
+{% block body %}
+{% set s = strip %}
+<div class="sub">{% if arc %}<a href="{{ arc }}">Story arc: day {{ arc_day }} of {{ arc_len }}</a>{% endif %}{% include "comics/_tags.html" %}</div>
+{% include "comics/_pager.html" %}
+<img src="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}" alt="{{ comic }} strip, {{ s.date }}">
+<p>
+{% for kind, active, add, remove in [('favorites', s.favorite, 'Favorite', 'Remove favorite'), ('blocked', s.blocked, 'Block from display', 'Unblock')] %}
+<form method="post" action="{{ url_for('comic.flag_strip', comic=comic, day=s.date) }}">
+<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="on" value="{{ '0' if active else '1' }}">
+<button type="submit">{{ remove if active else add }}</button></form>
+{% endfor %}
+</p>
+{% endblock %}

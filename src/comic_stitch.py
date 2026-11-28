@@ -1,12 +1,12 @@
-"""Reassemble whole comic strips from per-panel images.
+"""Split per-panel comic data into stored panels, and stitch them into strips.
 
 The Hugging Face Peanuts dataset ships individual panels named
 ``YYYYMMDD_NN``. NN is often NOT the reading order; the hand-checked orders in
 config/comic_panel_order.yaml override it. This module is the pure,
-network-free half of the importer (scripts/build_comic_cache.py is the I/O
-half): validate names, group panels by date, lay them out in rows, and stitch
-them into one grayscale image per strip that `fetch_comic.LocalCacheSource`
-can read from data/comics/<comic>/YYYY-MM-DD.png.
+network-free half: validate names, group panels by date, clean them up, and lay
+them out as one grayscale image. scripts/build_comic_cache.py saves each date's
+panels separately and `fetch_comic.LocalCacheSource` stitches them when a strip
+is shown, so a new reading order applies without rebuilding the cache.
 
 Edge cases handled here:
   * malformed names and impossible dates (e.g. 19500230) are ignored;
@@ -15,9 +15,8 @@ Edge cases handled here:
   * undecodable, tiny, or blank panels are dropped;
   * panels of slightly different sizes are normalised to a common height per row;
   * single-panel strips pass through unchanged;
-  * every strip, daily or Sunday, reads three panels across: each full row of
-    three is followed by another row of three or fewer (4 -> 3+1, 7 -> 3+3+1),
-    with a short last row centred;
+  * a four-panel strip is a 2x2 grid; every other strip reads three panels
+    across (5 -> 3+2, 7 -> 3+3+1), with a short last row centred;
   * strips the dataset over-segmented (a detector that sliced word balloons and
     sub-panels out of the art) are rejected: more than MAX_DAILY_PANELS on a
     weekday or MAX_SUNDAY_PANELS on a Sunday can't be reassembled reliably;
@@ -36,6 +35,7 @@ MIN_PANEL_PX = 24       # anything smaller is a detection artefact
 GAP = 6                 # white gutter between panels
 MARGIN = 8              # white border around the finished strip
 MAX_W, MAX_H = 1000, 640
+MAX_PANEL_PX = 480      # stored panels are shrunk to this on their longest side
 MAX_DAILY_PANELS = 5     # dailies are 4 panels; more means fragments were detected
 MAX_SUNDAY_PANELS = 9    # Sundays are 7-8 panels; beyond 9 the data is fragments
 BLANK_STDDEV = 2.0      # a panel this flat (all white / all black) carries nothing
@@ -117,7 +117,9 @@ def _decode(data):
 
 
 def row_sizes(n):
-    """Panels per row: full rows of PANELS_PER_ROW, then the rest (7 -> [3, 3, 1])."""
+    """Panels per row: 2x2 for four, else full rows of PANELS_PER_ROW then the rest (7 -> [3, 3, 1])."""
+    if n == 4:
+        return [2, 2]
     full, rest = divmod(n, PANELS_PER_ROW)
     return [PANELS_PER_ROW] * full + ([rest] if rest else [])
 
@@ -136,7 +138,7 @@ def _row_image(imgs):
 
 
 def stitch(images):
-    """One grayscale strip from ordered panel images, PANELS_PER_ROW across."""
+    """One grayscale strip from ordered panel images, laid out as `row_sizes` says."""
     if len(images) == 1:
         return ImageOps.expand(images[0], MARGIN, fill=255)
     rows, start = [], 0
@@ -181,27 +183,42 @@ def reading_order(images, order):
     return images
 
 
-def build_strip(day, panels, order=None):
-    """(image, meta) for one date's {index: bytes} panels.
+def compose(images, order=None):
+    """The finished strip from panels in dataset order, rearranged by `order` when it fits them."""
+    return cap_size(stitch(reading_order(images, order)))
 
 
-    `order` lists the usable panels' positions in reading order (from
-    config/comic_panel_order.yaml); without it they are laid out by dataset index.
-    image is None when the date is skipped; meta['skipped'] then says why
+def split_strip(day, panels):
+    """(panel images, meta) for one date's {index: bytes} panels, in dataset order.
+
+    The list is empty when the date is skipped; meta['skipped'] then says why
     ('over-segmented (N panels)' or 'no usable panels'). Otherwise meta is
     {'panels': used, 'expected': highest index + 1, 'incomplete': bool}.
+    A panel's position in the list is what a reading order refers to.
     """
     reason = skip_reason(day, len(panels))
     if reason:
-        return None, {'skipped': reason}
-    decoded = []
-    for idx in sorted(panels):
-        img = _decode(panels[idx])
-        if img is not None:
-            decoded.append((idx, img))
-    if not decoded:
-        return None, {'skipped': 'no usable panels'}
+        return [], {'skipped': reason}
+    images = [img for img in (_decode(panels[idx]) for idx in sorted(panels)) if img is not None]
+    if not images:
+        return [], {'skipped': 'no usable panels'}
     expected = max(panels) + 1
-    img = cap_size(stitch(reading_order([i for _, i in decoded], order)))
-    return img, {'panels': len(decoded), 'expected': expected,
-                 'incomplete': len(decoded) < expected}
+    return [cap_size(i, MAX_PANEL_PX, MAX_PANEL_PX) for i in images], {
+        'panels': len(images), 'expected': expected, 'incomplete': len(images) < expected}
+
+
+_ORDER_LINE = re.compile(r'^"(\d{4}-\d{2}-\d{2})":\s*\[([\d,\s]*)\]\s*(#.*)?$')
+
+
+def parse_orders(text):
+    """{'YYYY-MM-DD': (order, unsure)} from the reading-order file.
+
+    Read line by line, not as YAML, because the "# unsure" comment carries meaning.
+    """
+    out = {}
+    for line in text.splitlines():
+        m = _ORDER_LINE.match(line.strip())
+        if m:
+            order = [int(x) for x in m[2].split(',') if x.strip()]
+            out[m[1]] = (order, 'unsure' in (m[3] or ''))
+    return out

@@ -1,0 +1,16 @@
+{% extends "comics/base.html" %}
+{% block body %}
+<div class="sub">{{ total }} strips</div>
+<ul class="grid">
+{% if shown %}<li><a href="{{ url_for('comic.strip_page', comic=comic, day=shown) }}">On the display: {{ shown }}</a></li>{% endif %}
+<li><a href="{{ url_for('comic.on_this_day', comic=comic) }}">On this day</a></li>
+<li><a href="{{ url_for('comic.random_strip', comic=comic) }}">Random</a></li>
+<li><a href="{{ url_for('comic.saved_page', comic=comic, kind='favorites') }}">Favorites</a></li>
+<li><a href="{{ url_for('comic.saved_page', comic=comic, kind='blocked') }}">Blocked</a></li>
+</ul>
+<h2>Years</h2>
+<ul class="grid">
+{% for year, n in years %}<li><a href="{{ url_for('comic.year_page', comic=comic, year=year) }}" title="{{ n }} strips">{{ year }}</a></li>
+{% endfor %}
+</ul>
+{% endblock %}

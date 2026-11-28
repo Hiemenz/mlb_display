@@ -1,4 +1,4 @@
-"""Full-panel (800x480, 1-bit) "on this day" comic strip screen.
+"""Full-panel (800x480, 1-bit) comic strip screen.
 
 The strip is the screen: no title bar, no frame, and a slim left gutter
 that carries everything else (rotated caption, year ticks, "n of N") so the art
@@ -20,7 +20,7 @@ The page stays white paper with black ink in dark mode too (no black edges).
 """
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from fetch_comic import arc_code, current_strip
+from fetch_comic import LocalCacheSource, Strip, arc_code, current_strip, mark_shown
 import os
 
 from image_assets import _get_font, picdir
@@ -96,16 +96,16 @@ def get_lan_ip():
 
 
 def arc_url(config, strip):
-    """Where the QR code points: this strip's arc on the config server, or None when there is no arc.
+    """Where the QR code points: this strip's arc on the comic server, or None when there is no arc.
 
-    The link is short and all upper-case (`HTTP://HOST:8080/A/DK0`, plus `/GARFIELD` for other comics), so the QR code can use its
+    The link is short and all upper-case (`HTTP://HOST:8081/A/DK0`, plus `/GARFIELD` for other comics), so the QR code can use its
     denser alphanumeric mode and stays small. Scheme and host are case-insensitive and the server
     lower-cases the rest. `DK0` is `arc_code` of the arc's first day.
     """
     if strip.arc_start is None:
         return None
     host = config.get('comic_qr_host') or get_lan_ip()
-    port = config.get('config_server_port', 8080)
+    port = config.get('comic_server_port', 8081)
     comic = config.get('comic_name', 'peanuts')
     try:
         path = f'/a/{arc_code(strip.arc_start)}' + ('' if comic == 'peanuts' else f'/{comic}')
@@ -144,75 +144,30 @@ def snoopy_head(size):
     return small.point(lambda v: 255 if v > 150 else 0).convert('1')
 
 
-def snoopy_body(width, height):
-    """A small drawn Snoopy, whole body in profile facing left, `width` x `height` px, 1-bit.
+def qr_image(url, logo=True):
+    """1-bit QR code for `url` with its quiet zone, a Snoopy head in the middle if `logo`.
 
-    Sitting up: head with long snout, black nose and droopy ear, a collar, round body,
-    front legs, an outstretched hind foot and a tail. One merged outline (white shapes
-    grown in black, then filled white), drawn at 8x and averaged down.
-    """
-    k = 8
-    W, H = width * k, height * k
-    img = Image.new('L', (W, H), 255)
-    d = ImageDraw.Draw(img)
-
-    def sx(v):
-        return round(v * W / 100)
-
-    def sy(v):
-        return round(v * H / 80)
-
-    def box(x0, y0, x1, y1, grow=0.0):
-        return [sx(x0 - grow), sy(y0 - grow), sx(x1 + grow), sy(y1 + grow)]
-
-    white = [(22, 2, 56, 34), (3, 15, 34, 33),                      # head, snout
-             (38, 30, 90, 66),                                       # body
-             (40, 52, 54, 78), (54, 56, 66, 78),                     # front legs
-             (66, 54, 98, 74)]                                       # hind leg and foot
-    for shape in white:
-        d.ellipse(box(*shape, grow=2.6), fill=0)
-    for shape in white:
-        d.ellipse(box(*shape), fill=255)
-    d.ellipse(box(0, 14, 13, 28), fill=0)                           # nose
-    d.polygon([(sx(44), sy(8)), (sx(56), sy(6)), (sx(62), sy(22)), (sx(58), sy(40)), (sx(49), sy(34))], fill=0)   # ear
-    d.ellipse(box(22, 9, 28, 16), fill=0)                           # eye
-    d.line([(sx(37), sy(28)), (sx(45), sy(37))], fill=0, width=max(3, W // 22))   # collar
-    d.line([(sx(88), sy(40)), (sx(96), sy(30)), (sx(99), sy(26))], fill=0, width=max(3, W // 28))  # tail
-    small = img.resize((width, height), Image.LANCZOS)
-    return small.point(lambda v: 255 if v > 150 else 0).convert('1')
-
-
-def qr_image(url, logo='head', module=None):
-    """1-bit QR code for `url` with its quiet zone, `module` px per module (default _QR_MODULE).
-
-    `logo` is 'head', 'body' (whole Snoopy in profile; 3 px modules by default, so a
-    bigger code) or falsy for a plain code. A logo hides part of the middle, so the code
-    uses the highest error correction (level H) and so comes out a little bigger.
+    The head hides part of the code, so it then uses the highest error correction
+    (level H) and comes out a little bigger.
     """
     import segno
-    logo = 'head' if logo is True else logo
-    module = module or (3 if logo == 'body' else _QR_MODULE)    # the whole body needs room to stay recognisable
     matrix = segno.make(url, error='h' if logo else 'l').matrix
     n = len(matrix) + 2 * _QR_QUIET
-    img = Image.new('1', (n * module, n * module), 1)
+    img = Image.new('1', (n * _QR_MODULE, n * _QR_MODULE), 1)
     draw = ImageDraw.Draw(img)
     for y, row in enumerate(matrix):
         for x, cell in enumerate(row):
             if cell:
-                px, py = (x + _QR_QUIET) * module, (y + _QR_QUIET) * module
-                draw.rectangle([px, py, px + module - 1, py + module - 1], fill=0)
+                px, py = (x + _QR_QUIET) * _QR_MODULE, (y + _QR_QUIET) * _QR_MODULE
+                draw.rectangle([px, py, px + _QR_MODULE - 1, py + _QR_MODULE - 1], fill=0)
     if logo:
         size = img.size[0]
-        if logo == 'body':
-            lw = max(30, round(size * 0.33)) // 2 * 2
-            art = snoopy_body(lw, round(lw * 0.8))
-        else:
-            side = max(14, round(size * _LOGO_FRAC)) // 2 * 2                # ~4% of the code area
-            art = snoopy_head(side)
-        plate = (art.size[0] + 4, art.size[1] + 4)
-        cx, cy = size // 2, size // 2
-        draw.rectangle([cx - plate[0] // 2, cy - plate[1] // 2, cx + plate[0] // 2 - 1, cy + plate[1] // 2 - 1], fill=1)
-        img.paste(art, (cx - art.size[0] // 2, cy - art.size[1] // 2))
+        side = max(14, round(size * _LOGO_FRAC)) // 2 * 2                    # ~4% of the code area
+        art = snoopy_head(side)
+        plate = side + 4
+        c = size // 2
+        draw.rectangle([c - plate // 2, c - plate // 2, c + plate // 2 - 1, c + plate // 2 - 1], fill=1)
+        img.paste(art, (c - side // 2, c - side // 2))
     return img
 
 
@@ -293,7 +248,7 @@ def draw_comic_screen(strip, config):
     ax, ay, aw, ah = strip_layout(gray.size)
     qr = None
     if config.get('comic_qr', False) and (url := arc_url(config, strip)):
-        qr = qr_image(url, logo=config.get('comic_qr_logo', True), module=config.get('comic_qr_module'))
+        qr = qr_image(url)
     qr_xy = None
     if qr is not None:
         qw, qh = qr.size
@@ -317,8 +272,6 @@ def draw_comic_screen(strip, config):
     ago = _years_ago(strip.date, config)
     if ago:
         caption += f' · {ago} yr ago' if ago == 1 else f' · {ago} yrs ago'
-    if strip.note:
-        caption += f' · {strip.note}'
     low -= _vtext(img, caption, small, gx, low) + 8
     high = 6
     if strip.total > 1:
@@ -338,9 +291,11 @@ def comic_idle_image(config, now, source=None, replay_running=None, load=None, a
     Off unless `idle_comic_rotation` is on. Takes the 15-minute blocks listed in
     `comic_idle_blocks` (default [2, 3], the odd ones, leaving the even blocks to
     other idle views), never interrupts a running off-season replay, and yields
-    quietly when the source has no strip for today's date. `all_blocks=True`
-    ignores the block list (the off-season hook uses it when there are no moves
-    to show, so the comic gets every block).
+    quietly when there is no strip to show. `all_blocks=True` ignores the block
+    list (the off-season hook uses it when there are no moves to show, so the
+    comic gets every block).
+
+    Rendering doesn't move the story on: call `shown(image)` once it is on screen.
     """
     from util import load_json_file
     if not config.get('idle_comic_rotation', False):
@@ -357,27 +312,40 @@ def comic_idle_image(config, now, source=None, replay_running=None, load=None, a
     if strip is None:
         return None
     print(f'Idle: showing comic strip from {strip.date} ({strip.position + 1}/{strip.total})')
-    return draw_comic_screen(strip, dict(config, comic_today=now.date()))
+    image = draw_comic_screen(strip, dict(config, comic_today=now.date()))
+    image.info['comic'] = (config.get('comic_name', 'peanuts'), strip, now)
+    return image
+
+
+def shown(image):
+    """Record that a screen from `comic_idle_image` reached the display (others are ignored)."""
+    info = getattr(image, 'info', {}).get('comic')
+    if info:
+        try:
+            mark_shown(*info)
+        except OSError as e:
+            print(f'Warning: could not save the comic place: {e}')
 
 
 def main(argv=None):
-    """CLI: render a strip for any date, e.g. `image_comic.py 1966-10-31 out.png`.
+    """CLI: preview a screen without moving the story on.
 
-    The date picks the month/day (and so that day's strips); --tag picks from
-    prefs.json tags instead. Handy for previewing without the idle rotation.
+    `image_comic.py out.png` draws what would show next;
+    `image_comic.py out.png --date 1966-10-31` draws that day's strip.
     """
     import argparse
-    from datetime import datetime
+    from datetime import date, datetime
     ap = argparse.ArgumentParser(description=main.__doc__)
-    ap.add_argument('date', help='YYYY-MM-DD')
     ap.add_argument('out', help='output image path')
+    ap.add_argument('--date', type=date.fromisoformat, help='YYYY-MM-DD')
     ap.add_argument('--comic', default='peanuts')
-    ap.add_argument('--tag')
-    ap.add_argument('--mode', choices=['day', 'week', 'arc', 'arcs'], default='day')
     args = ap.parse_args(argv)
-    now = datetime.fromisoformat(args.date)
-    config = {'comic_name': args.comic, 'comic_mode': args.mode, 'comic_today': now.date()}
-    strip = current_strip(config, now, tag=args.tag)
+    config = {'comic_name': args.comic, 'comic_ordered_only': True}
+    if args.date:
+        art = LocalCacheSource(args.comic).load(args.date)
+        strip = None if art is None else Strip(args.date, art, 0, 1, [args.date.year])
+    else:
+        strip = current_strip(config, datetime.now())
     if strip is None:
         print('no strip available')
         return 1

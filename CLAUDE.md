@@ -103,6 +103,12 @@ CI. On a CI failure, download the `golden-image-failures` artifact, drop the `_a
 suffix from the mismatched file, and commit it to promote the new reference — but verify
 the visual change is intentional first.
 
+## Comics
+The cache stores panels (`data/comics/<name>/panels/<date>/`), stitched when shown, so
+`config/comic_panel_order.yaml` needs no rebuild. The story position
+(`data/comic_progress.json`) moves only via `image_comic.shown()`, called after the display
+takes the image; previews must not call it.
+
 ## Comic story arcs
 `src/comic_arcs.py` splits the Peanuts dailies into story arcs (written to the gitignored
 `data/comics/<name>/prefs.json` by `scripts/build_comic_arcs.py`; re-run it on the display

@@ -1,0 +1,12 @@
+{% extends "comics/base.html" %}
+{% block body %}
+<ul class="grid">
+{% for m, name in months %}<li><a href="{{ url_for('comic.month_page', comic=comic, year=year, month=m) }}">{{ name }}</a></li>
+{% endfor %}
+</ul>
+{% if arcs %}<h2>Story arcs</h2>
+<ul>
+{% for first, last, n in arcs %}<li><a href="{{ url_for('comic.arc_page', start=first, comic=comic) }}">{{ first }} to {{ last }}</a> ({{ n }} strips)</li>
+{% endfor %}
+</ul>{% endif %}
+{% endblock %}
