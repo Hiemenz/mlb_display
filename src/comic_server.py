@@ -9,6 +9,7 @@ the config server (src/config_server.py):
     /comics/<comic>/<year>/<month>       every strip that month
     /comics/<comic>/strip/<date>         one strip: previous/next, arc, favorite/block
     /comics/<comic>/today                this calendar day in every year
+    /comics/<comic>/day/<month>/<day>    any calendar day in every year
     /comics/<comic>/random               a random strip
     /comics/<comic>/saved/<kind>         favorites or blocked
     /comics/<comic>/img/<date>           one strip's image
@@ -175,11 +176,31 @@ def month_page(comic, year, month):
 
 @comic_bp.route('/comics/<comic>/today')
 def on_this_day(comic):
+    return _day_response(comic, date.today())
+
+
+@comic_bp.route('/comics/<comic>/day/<int:month>/<int:day>')
+def day_page(comic, month, day):
+    try:
+        when = date(2000, month, day)                   # a leap year, so Feb 29 is a day too
+    except ValueError:
+        abort(404)
+    return _day_response(comic, when)
+
+
+def _day_response(comic, when):
+    """One calendar day in every year, with links to the days either side."""
     source, days = _library(comic)
-    now = date.today()
-    return _listing(comic, f'On this day: {MONTHS[now.month - 1]} {now.day}', source,
-                    [d for d in days if (d.month, d.day) == (now.month, now.day)],
-                    empty='No strips were saved for this day.')
+
+    def link(offset):
+        first = date(2000, 1, 1).toordinal()
+        index = date(2000, when.month, when.day).toordinal() - first
+        other = date.fromordinal(first + (index + offset) % 366)
+        return url_for('comic.day_page', comic=comic, month=other.month, day=other.day)
+
+    return _listing(comic, f'On this day: {MONTHS[when.month - 1]} {when.day}', source,
+                    [d for d in days if (d.month, d.day) == (when.month, when.day)],
+                    prev=link(-1), nxt=link(1), prev_label='Day before', nxt_label='Day after', empty='No strips were saved for this day.')
 
 
 @comic_bp.route('/comics/<comic>/saved/<kind>')
@@ -219,6 +240,8 @@ def strip_page(comic, day):
         nxt=link(days[i + 1]) if i + 1 < len(days) else None,
         up=url_for('comic.month_page', comic=comic, year=when.year, month=when.month),
         arc=url_for('comic.arc_page', start=arc[0].isoformat(), comic=comic) if arc else None,
+        same_day=url_for('comic.day_page', comic=comic, month=when.month, day=when.day),
+        same_day_name=f'{MONTHS[when.month - 1]} {when.day}',
         arc_day=arc.index(when) + 1 if arc else 0, arc_len=len(arc) if arc else 0)
 
 

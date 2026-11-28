@@ -1,5 +1,5 @@
 <nav class="pager" aria-label="Pages">
- {% if prev %}<a class="btn prev" rel="prev" href="{{ prev }}">&larr; Previous</a>{% endif %}
+ {% if prev %}<a class="btn prev" rel="prev" href="{{ prev }}">&larr; {{ prev_label or 'Previous' }}</a>{% endif %}
  {% if up %}<a class="btn up" href="{{ up }}">Month</a>{% endif %}
- {% if nxt %}<a class="btn next" rel="next" href="{{ nxt }}">Next &rarr;</a>{% endif %}
+ {% if nxt %}<a class="btn next" rel="next" href="{{ nxt }}">{{ nxt_label or 'Next' }} &rarr;</a>{% endif %}
 </nav>

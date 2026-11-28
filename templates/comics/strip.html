@@ -8,6 +8,7 @@
 {% include "comics/_pager.html" %}
 <div class="actions">
 {% if arc %}<a class="btn primary" style="grid-column:1/-1" href="{{ arc }}">Read the whole story</a>{% endif %}
+<a class="btn" style="grid-column:1/-1" href="{{ same_day }}">{{ same_day_name }} in every year</a>
 {% for kind, active, add, remove in [('favorites', s.favorite, '&#9825; Favorite', '&#9829; Remove favorite'), ('blocked', s.blocked, 'Block from display', 'Unblock')] %}
 <form method="post" action="{{ url_for('comic.flag_strip', comic=comic, day=s.date) }}">
 <input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="on" value="{{ '0' if active else '1' }}">

@@ -396,6 +396,21 @@ def test_year_pages_link_to_the_neighbouring_years(client):
     assert '/comics/peanuts/1965' in page and '/comics/peanuts/1980' in page
 
 
+@pytest.mark.parametrize('url, before, after', [('/comics/peanuts/day/3/2', '3/1', '3/3'),
+                                                ('/comics/peanuts/day/1/1', '12/31', '1/2'),
+                                                ('/comics/peanuts/day/12/31', '12/30', '1/1'),
+                                                ('/comics/peanuts/day/2/29', '2/28', '3/1')])
+def test_any_day_in_every_year_steps_to_its_neighbours(client, url, before, after):
+    page = client.get(url).get_data(as_text=True)
+    assert f'href="/comics/peanuts/day/{before}"' in page and f'href="/comics/peanuts/day/{after}"' in page
+
+
+def test_a_strip_links_to_its_day_in_every_year(client):
+    assert 'March 2 in every year' in client.get('/comics/peanuts/strip/1965-03-02').get_data(as_text=True)
+    assert 'Tue, Mar 2, 1965' in client.get('/comics/peanuts/day/3/2').get_data(as_text=True)
+    assert client.get('/comics/peanuts/day/2/30').status_code == 404
+
+
 def test_unchecked_strips_are_labelled(client, library):
     _store(library, date(1990, 1, 1))
     assert 'panel order unchecked' in client.get('/comics/peanuts/1990/1').get_data(as_text=True)
