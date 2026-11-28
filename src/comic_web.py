@@ -2,7 +2,7 @@
 
     uv run python src/comic_web.py [--port 8081]
 
-Then open http://<this machine>:8081/ . See scripts/comic_web.service to run it at
+Then open http://<this machine>:8081/ . Run scripts/install_comic_web.sh to run it at
 boot. The pages live in src/comic_server.py. No authentication: LAN use only.
 """
 import argparse

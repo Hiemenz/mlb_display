@@ -1,16 +1,17 @@
 {% extends "comics/base.html" %}
 {% block body %}
-<div class="sub">{{ total }} strips</div>
-<ul class="grid">
-{% if shown %}<li><a href="{{ url_for('comic.strip_page', comic=comic, day=shown) }}">On the display: {{ shown }}</a></li>{% endif %}
-<li><a href="{{ url_for('comic.on_this_day', comic=comic) }}">On this day</a></li>
-<li><a href="{{ url_for('comic.random_strip', comic=comic) }}">Random</a></li>
-<li><a href="{{ url_for('comic.saved_page', comic=comic, kind='favorites') }}">Favorites</a></li>
-<li><a href="{{ url_for('comic.saved_page', comic=comic, kind='blocked') }}">Blocked</a></li>
-</ul>
-<h2>Years</h2>
-<ul class="grid">
-{% for year, n in years %}<li><a href="{{ url_for('comic.year_page', comic=comic, year=year) }}" title="{{ n }} strips">{{ year }}</a></li>
+{% if live %}
+<h2>On the display</h2>
+<figure class="card">
+<figcaption><span class="num">{{ live.nice }}</span>{% with s = live %}{% include "comics/_tags.html" %}{% endwith %}</figcaption>
+<a class="art" href="{{ url_for('comic.strip_page', comic=comic, day=live.date) }}"><img src="{{ url_for('comic.strip_image', comic=comic, day=live.date) }}" alt="{{ comic }} strip, {{ live.date }}"></a>
+</figure>
+{% if live_arc %}<a class="btn primary" style="width:100%" href="{{ live_arc }}">Read this story from the start</a>{% endif %}
+{% endif %}
+<h2>Browse {{ '{:,}'.format(total) }} strips by year</h2>
+<ul class="tiles">
+{% for year, n in years %}<li><a class="card" href="{{ url_for('comic.year_page', comic=comic, year=year) }}"><strong>{{ year }}</strong><small>{{ n }} strips</small></a></li>
 {% endfor %}
 </ul>
+<p class="sub"><a href="{{ url_for('comic.saved_page', comic=comic, kind='blocked') }}">Strips blocked from the display &rarr;</a></p>
 {% endblock %}

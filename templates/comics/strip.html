@@ -1,14 +1,39 @@
 {% extends "comics/base.html" %}
 {% block body %}
 {% set s = strip %}
-<div class="sub">{% if arc %}<a href="{{ arc }}">Story arc: day {{ arc_day }} of {{ arc_len }}</a>{% endif %}{% include "comics/_tags.html" %}</div>
+<figure class="card{% if s.live %} now{% endif %}">
+<figcaption><span class="num">{% if arc %}Story arc: day {{ arc_day }} of {{ arc_len }}{% endif %}</span>{% include "comics/_tags.html" %}</figcaption>
+<a class="art" href="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}" title="Open full size"><img src="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}" alt="{{ comic }} strip, {{ s.date }}"></a>
+</figure>
 {% include "comics/_pager.html" %}
-<a href="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}"><img src="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}" alt="{{ comic }} strip, {{ s.date }}"></a>
-<p>
-{% for kind, active, add, remove in [('favorites', s.favorite, 'Favorite', 'Remove favorite'), ('blocked', s.blocked, 'Block from display', 'Unblock')] %}
+<div class="actions">
+{% if arc %}<a class="btn primary" style="grid-column:1/-1" href="{{ arc }}">Read the whole story</a>{% endif %}
+{% for kind, active, add, remove in [('favorites', s.favorite, '&#9825; Favorite', '&#9829; Remove favorite'), ('blocked', s.blocked, 'Block from display', 'Unblock')] %}
 <form method="post" action="{{ url_for('comic.flag_strip', comic=comic, day=s.date) }}">
 <input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="on" value="{{ '0' if active else '1' }}">
-<button type="submit">{{ remove if active else add }}</button></form>
+<button type="submit"{% if active %} class="on"{% endif %}>{{ (remove if active else add)|safe }}</button></form>
 {% endfor %}
-</p>
+</div>
+<p class="sub">Swipe left or right to turn the page. Tap the strip to see it full size.</p>
+<script>
+(function () {
+  function go(rel) { var a = document.querySelector('a[rel="' + rel + '"]'); if (a) location.href = a.href; }
+  document.addEventListener('keydown', function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'ArrowLeft') go('prev'); if (e.key === 'ArrowRight') go('next');
+  });
+  var x = null, y = 0;
+  document.addEventListener('touchstart', function (e) {
+    // two fingers is a pinch, and a zoomed-in page is being panned: neither turns the page
+    var zoomed = window.visualViewport && window.visualViewport.scale > 1.05;
+    x = e.touches.length === 1 && !zoomed ? e.touches[0].clientX : null; y = e.touches[0].clientY;
+  }, {passive: true});
+  document.addEventListener('touchend', function (e) {
+    if (x === null) return;
+    var dx = e.changedTouches[0].clientX - x, dy = e.changedTouches[0].clientY - y; x = null;
+    // start away from the screen edges, which phones use for "back"
+    if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 'next' : 'prev');
+  }, {passive: true});
+})();
+</script>
 {% endblock %}

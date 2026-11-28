@@ -316,7 +316,7 @@ def client(library):
 
 
 @pytest.mark.parametrize('url, text', [
-    ('/comics', 'peanuts (6 strips)'),
+    ('/comics', '6 strips'),
     ('/comics/peanuts', '1975'),
     ('/comics/peanuts/1965', 'Story arcs'),
     ('/comics/peanuts/1965/3', '1965-03-02'),
@@ -369,6 +369,31 @@ def test_flag_buttons_save_and_show(client):
     assert '1965-03-01' in client.get('/comics/peanuts/saved/blocked').get_data(as_text=True)
     client.post(url, data={'kind': 'blocked', 'on': '0'})
     assert fc.load_prefs('peanuts')['blocked'] == []
+
+
+def test_the_strip_on_the_display_is_shown_and_marked(client):
+    assert 'On the display' not in client.get('/comics/peanuts').get_data(as_text=True)
+    strip = fc.Strip(ARC_A[1], _panel(), 1, 3, [1965], label='Day', arc_start=ARC_A[0], cursor=1, slot='daily')
+    fc.mark_shown('peanuts', strip, MONDAY)
+    home = client.get('/comics/peanuts').get_data(as_text=True)
+    assert 'On the display' in home and 'Tue, Mar 2, 1965' in home
+    assert '/arc/1965-03-01?comic=peanuts#on-screen' in home
+    arc = client.get('/arc/1965-03-01').get_data(as_text=True)
+    assert arc.count('id="on-screen"') == 1 and 'Jump to the one on the screen' in arc
+    assert 'On the screen now' in client.get('/comics/peanuts/strip/1965-03-02').get_data(as_text=True)
+    assert 'On the screen now' not in client.get('/comics/peanuts/strip/1965-03-01').get_data(as_text=True)
+
+
+@pytest.mark.parametrize('shown', ['1999-01-01', 'junk', 7])
+def test_a_stale_or_bad_saved_place_is_ignored(client, monkeypatch, shown):
+    monkeypatch.setattr(fc, 'load_progress', lambda comic: {'shown': shown})
+    response = client.get('/comics/peanuts')
+    assert response.status_code == 200 and 'On the display' not in response.get_data(as_text=True)
+
+
+def test_year_pages_link_to_the_neighbouring_years(client):
+    page = client.get('/comics/peanuts/1975').get_data(as_text=True)
+    assert '/comics/peanuts/1965' in page and '/comics/peanuts/1980' in page
 
 
 def test_unchecked_strips_are_labelled(client, library):
