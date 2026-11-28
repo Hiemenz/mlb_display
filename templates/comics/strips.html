@@ -1,0 +1,10 @@
+{% extends "comics/base.html" %}
+{% block body %}
+<div class="sub">{{ strips|length }} strips</div>
+{% include "comics/_pager.html" %}
+{% for s in strips %}
+<figure><figcaption>{% if numbered %}Day {{ loop.index }} of {{ strips|length }} &middot; {% endif %}<a href="{{ url_for('comic.strip_page', comic=comic, day=s.date) }}">{{ s.weekday }} {{ s.date }}</a>{% include "comics/_tags.html" %}</figcaption>
+<a href="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}"><img src="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}" alt="{{ comic }} strip, {{ s.date }}" loading="lazy"></a></figure>
+{% endfor %}
+{% if strips %}{% include "comics/_pager.html" %}{% endif %}
+{% endblock %}

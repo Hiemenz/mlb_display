@@ -63,13 +63,13 @@ def test_decode_rejects_bad_tiny_and_blank_panels():
 
 
 @pytest.mark.parametrize('n, expected', [
-    (1, [1]), (2, [2]), (3, [3]), (4, [3, 1]), (5, [3, 2]), (6, [3, 3]),
+    (1, [1]), (2, [2]), (3, [3]), (4, [2, 2]), (5, [3, 2]), (6, [3, 3]),
     (7, [3, 3, 1]), (8, [3, 3, 2]), (9, [3, 3, 3])])
-def test_row_sizes_are_three_across_then_the_rest(n, expected):
+def test_row_sizes_two_by_two_else_three_across(n, expected):
     assert cs.row_sizes(n) == expected
 
 
-@pytest.mark.parametrize('n, cols, rows', [(2, 2, 1), (3, 3, 1), (4, 3, 2), (7, 3, 3)])
+@pytest.mark.parametrize('n, cols, rows', [(2, 2, 1), (3, 3, 1), (4, 2, 2), (7, 3, 3)])
 def test_stitch_is_at_most_three_panels_wide(n, cols, rows):
     out = cs.stitch([cs._decode(_png(200, 150)) for _ in range(n)])
     assert out.mode == 'L'
@@ -111,39 +111,12 @@ def test_skip_reason_thresholds():
     assert 'over-segmented' in cs.skip_reason(SUNDAY, cs.MAX_SUNDAY_PANELS + 1)
 
 
-def test_build_strip_complete_incomplete_and_skipped():
-    img, meta = cs.build_strip(DAILY, _panels(4))
-    assert img is not None and meta == {'panels': 4, 'expected': 4, 'incomplete': False}
-    gappy = {0: _png(), 3: _png()}                            # panels 1 and 2 are missing
-    img, meta = cs.build_strip(DAILY, gappy)
-    assert img is not None and meta['incomplete'] and meta['expected'] == 4
-    img, meta = cs.build_strip(DAILY, _panels(cs.MAX_DAILY_PANELS + 1))
-    assert img is None and meta['skipped'].startswith('over-segmented')
-    img, meta = cs.build_strip(DAILY, {0: b'junk', 1: _png(200, 150, ink=False)})
-    assert img is None and meta == {'skipped': 'no usable panels'}
 
 
-@pytest.mark.parametrize('n', [1, 2, 3, 4, 5])
-def test_build_strip_any_daily_panel_count(n):
-    img, _ = cs.build_strip(DAILY, _panels(n))
-    assert img.size[0] <= cs.MAX_W and img.size[1] <= cs.MAX_H
 
 
-@pytest.mark.parametrize('n', [4, 5, 6, 7, 8, 9])
-def test_build_strip_any_sunday_panel_count(n):
-    img, _ = cs.build_strip(SUNDAY, _panels(n))
-    assert img.size[0] <= cs.MAX_W and img.size[1] <= cs.MAX_H
 
 
-def test_cache_output_is_readable_by_the_local_cache_source(tmp_path):
-    """A built strip saved the way the script saves it loads through LocalCacheSource."""
-    from fetch_comic import LocalCacheSource
-    img, _ = cs.build_strip(DAILY, _panels(4))
-    (tmp_path / 'peanuts').mkdir()
-    img.save(tmp_path / 'peanuts' / f'{DAILY}.png', optimize=True)
-    src = LocalCacheSource('peanuts', root=str(tmp_path))
-    assert src.load(date.fromisoformat(DAILY)) is not None
-    assert src.dates_for(11, 7) == [date.fromisoformat(DAILY)]
 
 
 def test_saved_reading_order_rearranges_panels():
@@ -162,3 +135,44 @@ def test_saved_order_file_holds_complete_permutations():
     for day, order in orders.items():
         date.fromisoformat(day)
         assert sorted(order) == list(range(len(order))), day
+
+
+def test_split_strip_complete_incomplete_and_skipped():
+    images, meta = cs.split_strip(DAILY, _panels(4))
+    assert len(images) == 4 and meta == {'panels': 4, 'expected': 4, 'incomplete': False}
+    gappy = {0: _png(), 3: _png()}                            # panels 1 and 2 are missing
+    images, meta = cs.split_strip(DAILY, gappy)
+    assert len(images) == 2 and meta['incomplete'] and meta['expected'] == 4
+    images, meta = cs.split_strip(DAILY, _panels(cs.MAX_DAILY_PANELS + 1))
+    assert images == [] and meta['skipped'].startswith('over-segmented')
+    images, meta = cs.split_strip(DAILY, {0: b'junk', 1: _png(200, 150, ink=False)})
+    assert images == [] and meta == {'skipped': 'no usable panels'}
+
+
+def test_split_strip_shrinks_huge_panels():
+    images, _ = cs.split_strip(DAILY, {0: _png(1200, 900)})
+    assert max(images[0].size) == cs.MAX_PANEL_PX
+
+
+@pytest.mark.parametrize('n', range(1, 10))
+def test_compose_any_panel_count_stays_within_the_cap(n):
+    images, _ = cs.split_strip(SUNDAY, _panels(n))
+    img = cs.compose(images)
+    assert img.size[0] <= cs.MAX_W and img.size[1] <= cs.MAX_H
+
+
+def test_parse_orders_keeps_the_unsure_mark():
+    text = '''# comment
+"1965-02-15": [1, 0, 2, 3]
+"1965-02-19": [0, 3, 2, 1]  # unsure
+"1965-02-20": [0]  # fixed by hand
+not a line'''
+    assert cs.parse_orders(text) == {'1965-02-15': ([1, 0, 2, 3], False), '1965-02-19': ([0, 3, 2, 1], True),
+                                     '1965-02-20': ([0], False)}
+
+
+def test_parse_orders_reads_every_line_of_the_real_file():
+    path = os.path.join(os.path.dirname(cs.__file__), '..', 'config', 'comic_panel_order.yaml')
+    with open(path) as f:
+        text = f.read()
+    assert set(cs.parse_orders(text)) == set(yaml.safe_load(text))

@@ -625,12 +625,20 @@ def _show_morning_comic(config, now, auto_open=False):
     image.save(output_path)
     try:
         send_to_display(output_path, force_full=True)
+        _comic_shown(image)
     except Exception as e:
         print(f"Warning: display send failed: {e}")
     if auto_open:
         import subprocess
         subprocess.run(['open', output_path], check=False)
     return True
+
+
+def _comic_shown(image):
+    """Move the comic's saved place on, if `image` is a comic screen that reached the display."""
+    if 'comic' in getattr(image, 'info', {}):
+        from image_comic import shown
+        shown(image)
 
 
 # Just under 14 minutes, so a run every 14 or 15 minutes (plus cron jitter) always flips.
@@ -799,6 +807,7 @@ def _show_idle_screen(config, auto_open=False):
             )
             if _unchanged:
                 print("Idle screen unchanged — skipping display update")
+                _comic_shown(image)       # it is what's on the panel
                 return
         except Exception:
             pass
@@ -808,6 +817,7 @@ def _show_idle_screen(config, auto_open=False):
 
     try:
         send_to_display(output_path, force_full=True)
+        _comic_shown(image)
     except Exception as _disp_e:
         print(f"Warning: display send failed: {_disp_e}")
 

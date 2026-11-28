@@ -115,16 +115,19 @@ When there are no games at all for the day (e.g. the All-Star break, a postseaso
 3. **Quadrant** — the offense-vs-pitching chart.
 4. **This day in history** — disable with `idle_history_rotation: false`.
 
-**On-this-day comic** (opt-in, `idle_comic_rotation: true`): a full-panel comic strip that originally ran on today's month/day, with a tiny "Originally published …" footer. It takes the 15-minute blocks in `comic_idle_blocks` (default `[2, 3]`); in the off-season it instead takes turns with signings and trades, going by what was shown last, and has every run when there are none. Strips are *not* downloaded by this project and never committed — put them in `data/comics/<comic>/YYYY-MM-DD.png` (`comic_name`, default `peanuts`). `comic_sunday_only: true` limits it to strips that originally ran on a Sunday (the biggest, best-laid-out ones). `comic_rotate_minutes: 0` shows one strip per date; `N` steps through every strip for that date every N minutes (`comic_rotate_hours` also works). To use another source, implement the two-method `ComicSource` protocol in `src/fetch_comic.py`.
+**Comic screen** (opt-in, `idle_comic_rotation: true`): a full-panel comic strip. It takes the 15-minute blocks in `comic_idle_blocks` (default `[2, 3]`); in the off-season it instead takes turns with signings and trades, going by what was shown last, and has every run when there are none. Strips are never committed. They live in the gitignored `data/comics/<comic>/` (`comic_name`, default `peanuts`), either as panel folders built by `scripts/build_comic_cache.py` (below) or as your own whole images named `YYYY-MM-DD.png`. To use another source, implement the `ComicSource` protocol in `src/fetch_comic.py`.
 
-**Comic modes and extras** (all opt-in, config keys):
-- `comic_mode`: `day` (default, on this date), `week` (one year all week), `arc`, or **`arcs`**: arcs from different years play through the day, each strip by strip in order, one every `comic_arc_minutes` (default 15), counter "Day x of N" in a hand-lettered font. `comic_arc_order: chronological` plays them oldest first; `comic_arc_offset` shifts the start. Build the arcs once with `uv run --group comics python scripts/build_comic_arcs.py` (detected from the dataset's character/caption metadata, so some arcs are merged or split wrongly).
-- `comic_by_week: true` splits the archive by week of the year (1-52): strips from this week number in any year, and in `arcs` mode only arcs that began in this week (falls back to all arcs if none did).
-- `comic_fallback_days` (default 3): nearest day when today has no strip. `comic_favorites_only`, `comic_tag`: filter by `data/comics/<comic>/prefs.json` (`favorites`, `blocked`, `tags`, `arcs`). Blocked dates never show.
-- `comic_qr: true` draws a QR code (with a Snoopy head in the middle) to that arc's page, served by the config server (`uv run python src/config_server.py`, port `config_server_port`). The link is short and upper-case, like `HTTP://192.168.1.5:8080/A/5OX`: `5OX` is the arc's start date as base-36 days since 1950-01-01, so it stays valid when arcs are rebuilt, and the upper-case text lets the QR code use its denser alphanumeric mode (29 modules, about 100 px at the default 3 px per module). The long form `/arc/<start-date>` still works. `comic_qr_host` overrides the auto-detected LAN address; `comic_qr_logo` is `head` (default), `body` (whole Snoopy in profile, drawn with 3 px modules so a bigger code) or `false`; `comic_qr_module` sets the px per module. It uses free space under or beside the strip, shrinking the strip only when there is none.
-- `morning_alternate_comic` (default true): with `idle_comic_rotation` on, the comic is one more view in the morning rotation. Set it to `false` to keep the morning cycle as it was.
-- `uv run python src/image_comic.py 1966-10-31 out.png [--mode arcs]` renders any date; `scripts/comic_cache_report.py` reports on the cache.
+- **Story arcs.** Strips play one arc at a time, in order, with a "Day x of N" counter. Arcs from different years are mixed. Build them once with `uv run --group comics python scripts/build_comic_arcs.py`; they are detected from the dataset's character and caption data, so some are split or merged wrongly. A comic with no arcs plays oldest first.
+- **Nothing is skipped.** The story moves on only after a strip has reached the screen. Once it has been up for `comic_arc_minutes` (default 25), the next one follows the next time the comic is shown. The place is saved in `data/comic_progress.json`.
+- **Checked panel order.** The dataset's panel numbers often aren't reading order. `config/comic_panel_order.yaml` holds orders worked out strip by strip, applied when a strip is shown. With `comic_ordered_only: true` an arc plays only if all its strips have an order that isn't marked `# unsure`. If none qualify (for example, the cache wasn't rebuilt into panels), every arc plays.
+- **Sundays.** With `comic_sunday_strips` (default true), Sundays show a Sunday strip that has a checked order and at least four separate panels, with its own saved place. While there are none, the current arc carries on.
+- **Block and favorite.** Use the buttons on the web pages, or mention the Slack bot: `block`, `unblock`, `favorite`, `unfavorite` (the strip last shown), or add a date: `block 1966-10-31`. Blocked strips never show; `comic_favorites_only: true` shows only favorites.
+- **QR code.** `comic_qr: true` (on in `config.yaml`) draws a QR code (with a Snoopy head in the middle) linking to the current arc on the comic web server (`comic_server_port`, so that server must be running). The link is short and upper-case, like `HTTP://192.168.1.5:8081/A/5OX`: `5OX` is the arc's start date as base-36 days since 1950-01-01. `comic_qr_host` overrides the detected LAN address.
+- `morning_alternate_comic` (default true): with `idle_comic_rotation` on, the comic is one more view in the morning rotation.
+- `uv run python src/image_comic.py out.png [--date 1966-10-31]` previews a screen without moving the story on; `scripts/comic_cache_report.py` reports on the cache.
 - The counter font is Patrick Hand (SIL OFL, `pic/fonts/`); it is not the real Peanuts lettering.
+
+**Comic web server.** `uv run python src/comic_web.py`, then open `http://<pi-address>:8081/`. It serves every cached comic: browse by year and month, read a story arc in order, see this day in every year, open a random strip, and block or favorite strips. To start it at boot, adjust the paths in `scripts/comic_web.service`, copy it to `/etc/systemd/system/`, and run `sudo systemctl enable --now comic_web`. Strips that are in colour in the source (mostly Sundays from 1996 on) show in colour; the e-ink screen stays black and white. Tap a strip to open it full size. On a phone on the same Wi-Fi, use the Pi's address and add the page to your home screen. A user service also works without `sudo` if lingering is on: copy the file to `~/.config/systemd/user/`, remove `User=pi`, use `WantedBy=default.target`, and run `systemctl --user enable --now comic_web`. It has no login, so keep it on your home network and don't forward the port. The config server serves the same comic pages.
 
 In the off-season, **free-agent signing cards** (headshot, old team → new team, contract terms when known) take turns with the comic while qualifying signings exist (about 14 minutes each, or one display run each when runs are further apart) — disable with `idle_free_agent_rotation: false`; `free_agent_lookback_days` (default 21) sets how far back to look. Trades are included (`free_agent_include_trades: false` to drop them); the layout adapts to the count (1 → full card, 2–10 → scaled cards, 11+ → compact rows, paged). New moves are polled every 15 minutes (`free_agent_poll_minutes`) and a newly detected move is **BREAKING** for `free_agent_breaking_minutes` (default 30): the moves screen shows just those moves under a BREAKING badge. It only uses the moves screen's turns, so the two keep alternating. MLB's API has no contract terms, so cards read "SIGNED" until a terms source is added.
 
@@ -617,18 +620,21 @@ MIT
 
 ### Building the Peanuts strip cache (optional)
 
-`scripts/build_comic_cache.py` rebuilds whole strips from the Hugging Face panel dataset
-[`afmck/peanuts-opt-6.7b`](https://huggingface.co/datasets/afmck/peanuts-opt-6.7b) (1950-2000) into the
-gitignored `data/comics/peanuts/YYYY-MM-DD.png` that `idle_comic_rotation` reads:
+`scripts/build_comic_cache.py` builds the cache from the Hugging Face panel dataset
+[`afmck/peanuts-opt-6.7b`](https://huggingface.co/datasets/afmck/peanuts-opt-6.7b) (1950-2000), saving each
+date's panels in the gitignored `data/comics/peanuts/panels/YYYY-MM-DD/`:
 
 ```
-uv run --group comics python scripts/build_comic_cache.py           # build missing strips
-uv run --group comics python scripts/build_comic_cache.py --force   # rebuild all (after a layout change)
+uv run --group comics python scripts/build_comic_cache.py           # build missing dates
+uv run --group comics python scripts/build_comic_cache.py --force   # rewrite every date
 ```
 
-Panels are laid out three across; any beyond three continue on the next row (4 → 3+1, 7 → 3+3+1).
+**Upgrading from the older whole-strip cache** (which is all grayscale): run the first command once. Panels take priority over the old
+`YYYY-MM-DD.png` files, which you can then delete. After that, new panel orders apply with just a `git pull`.
 
-It downloads six ~620 MB shards one at a time (deleted after use), skips strips that already exist (so it
+Four-panel strips are laid out 2×2, others three across (5 → 3+2, 7 → 3+3+1).
+
+It downloads six ~620 MB shards one at a time (deleted after use), skips dates already saved (so it
 resumes), and prints a summary. Strips the dataset over-segmented into word-balloon fragments (more than 5
-panels on a weekday or 9 on a Sunday) are skipped. The dataset's license tag is "other" and the strips remain
+panels on a weekday, 9 on a Sunday, or 12 on a colour Sunday) are skipped. The dataset's license tag is "other" and the strips remain
 Charles Schulz's copyrighted work: keep the output private, for personal display only, and never commit it.

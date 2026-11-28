@@ -14,18 +14,17 @@ Schulz's copyrighted work). Keep the output private, for personal display only.
 """
 import argparse
 import os
+import shutil
 import sys
 import tempfile
 from collections import Counter
 
 import requests
-import yaml
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src'))
-from comic_stitch import build_strip, iter_date_groups  # noqa: E402
+from comic_stitch import iter_date_groups, split_strip  # noqa: E402
 
 DATASET = 'afmck/peanuts-opt-6.7b'
-ORDER_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'config', 'comic_panel_order.yaml')
 _API = f'https://huggingface.co/api/datasets/{DATASET}/parquet/default/train'
 
 
@@ -52,33 +51,43 @@ def panel_rows(path):
             yield name, (img or {}).get('bytes')
 
 
+def save_panels(folder, images):
+    """Write one date's panels to `folder` (00.png, 01.png, ...), appearing all at once."""
+    tmp = folder + '.tmp'
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    for i, img in enumerate(images):
+        img.save(os.path.join(tmp, f'{i:02d}.png'), optimize=True)
+    shutil.rmtree(folder, ignore_errors=True)
+    os.rename(tmp, folder)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--out', default=os.path.join('data', 'comics', 'peanuts'))
     ap.add_argument('--shards-dir', help='use already-downloaded *.parquet shards from here')
     ap.add_argument('--max-shards', type=int, help='stop after N shards (testing)')
-    ap.add_argument('--force', action='store_true', help='rebuild strips that already exist')
+    ap.add_argument('--force', action='store_true', help='rewrite dates that are already saved')
     args = ap.parse_args()
 
-    os.makedirs(args.out, exist_ok=True)
+    root = os.path.join(args.out, 'panels')
+    os.makedirs(root, exist_ok=True)
     stats, written = Counter(), set()
-    with open(ORDER_FILE) as f:
-        orders = yaml.safe_load(f) or {}
 
     def handle(day, panels):
         if day in written:
             stats['duplicate date (ignored)'] += 1
             return
-        path = os.path.join(args.out, f'{day}.png')
-        if os.path.exists(path) and not args.force:
+        folder = os.path.join(root, day)
+        if os.path.isdir(folder) and not args.force:
             stats['already built'] += 1
             written.add(day)
             return
-        img, meta = build_strip(day, panels, orders.get(day))
-        if img is None:
+        images, meta = split_strip(day, panels)
+        if not images:
             stats[f"skipped: {meta['skipped'].split(' (')[0]}"] += 1
             return
-        img.save(path, optimize=True)
+        save_panels(folder, images)
         written.add(day)
         stats['built'] += 1
         stats['incomplete' if meta['incomplete'] else 'complete'] += 1

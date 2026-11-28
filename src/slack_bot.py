@@ -5,6 +5,9 @@ modal with a category dropdown (Display & Teams, Panels, Replay & Video, ...) an
 one control per config option. Saving patches config/config.yaml in place
 (comments preserved); the display picks changes up on its next refresh.
 
+Comic strips: mention the bot with `block` or `favorite` (also `unblock`,
+`unfavorite`) to flag the strip last shown, or add a date: `block 1966-10-31`.
+
 Uses Socket Mode, so it works behind a home router with no port forwarding.
 
 Run: uv run python src/slack_bot.py
@@ -19,6 +22,7 @@ _SRC = Path(__file__).parent
 sys.path.insert(0, str(_SRC))
 
 import config_loader  # noqa: E402  (loads .env into os.environ)
+import comic_prefs  # noqa: E402
 import slack_settings as settings  # noqa: E402
 from slack_bolt import App  # noqa: E402
 from slack_bolt.adapter.socket_mode import SocketModeHandler  # noqa: E402
@@ -35,6 +39,11 @@ def build_app(token):
 
     @app.event("app_mention")
     def on_mention(event, client):
+        comic = config_loader.load_config(CONFIG_PATH).get('comic_name', 'peanuts')
+        reply = comic_prefs.handle_command(event.get("text"), comic)
+        if reply:
+            client.chat_postMessage(channel=event["channel"], text=reply)
+            return
         client.chat_postMessage(
             channel=event["channel"],
             text="MLB Display settings",
