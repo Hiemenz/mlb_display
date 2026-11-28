@@ -1,11 +1,10 @@
 {% extends "comics/base.html" %}
 {% block body %}
 <p class="sub">{{ strips|length }} strips</p>
-{% if numbered and strips|selectattr('live')|list %}<p><a class="btn primary" style="width:100%" href="#on-screen">Jump to the one on the screen &darr;</a></p>{% endif %}
 {% if prev or nxt or up %}{% include "comics/_pager.html" %}{% endif %}
 {% for s in strips %}
-<figure class="card{% if s.live %} now{% endif %}"{% if s.live %} id="on-screen"{% endif %}>
-<figcaption><span class="num">{% if numbered %}<strong>Day {{ loop.index }} of {{ strips|length }}</strong> &middot; {% endif %}<a href="{{ url_for('comic.strip_page', comic=comic, day=s.date) }}">{{ s.nice }} &rsaquo;</a></span>{% include "comics/_tags.html" %}</figcaption>
+<figure class="card{% if s.live %} now{% endif %}">
+<figcaption><span class="num"><a href="{{ url_for('comic.strip_page', comic=comic, day=s.date) }}">{{ s.nice }} &rsaquo;</a></span>{% include "comics/_tags.html" %}</figcaption>
 <a class="art" href="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}"><img src="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}" alt="{{ comic }} strip, {{ s.date }}" loading="lazy"></a></figure>
 {% else %}
 <p class="card" style="padding:18px">{{ empty or 'Nothing here yet.' }}</p>

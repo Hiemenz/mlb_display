@@ -105,14 +105,14 @@ the visual change is intentional first.
 
 ## Comics
 The cache stores panels (`data/comics/<name>/panels/<date>/`), stitched when shown, so
-`config/comic_panel_order.yaml` needs no rebuild. The story position
+`config/comic_panel_order.yaml` needs no rebuild. The reading position
 (`data/comic_progress.json`) moves only via `image_comic.shown()`, called after the display
 takes the image; previews must not call it.
 
-## Comic story arcs
-`src/comic_arcs.py` splits the Peanuts dailies into story arcs (written to the gitignored
-`data/comics/<name>/prefs.json` by `scripts/build_comic_arcs.py`; re-run it on the display
-Pi after changing the detector). Score any change against the dated storylines in
+## Comic story arcs (not used by the display)
+Strips play in date order: the detected arcs grouped unrelated gags. Check precision, not
+just coverage, before showing arcs again. `src/comic_arcs.py` splits the Peanuts dailies into story arcs (written to the gitignored
+`data/comics/<name>/prefs.json` by `scripts/build_comic_arcs.py`). Score any change against the dated storylines in
 `KNOWN_STORYLINES` with `uv run --group comics python scripts/eval_comic_arcs.py`
 (`--dump meta.jsonl` once, then `--metadata meta.jsonl` to skip the download), before and
 after.

@@ -6,7 +6,7 @@
 <figcaption><span class="num">{{ live.nice }}</span>{% with s = live %}{% include "comics/_tags.html" %}{% endwith %}</figcaption>
 <a class="art" href="{{ url_for('comic.strip_page', comic=comic, day=live.date) }}"><img src="{{ url_for('comic.strip_image', comic=comic, day=live.date) }}" alt="{{ comic }} strip, {{ live.date }}"></a>
 </figure>
-{% if live_arc %}<a class="btn primary" style="width:100%" href="{{ live_arc }}">Read this story from the start</a>{% endif %}
+<a class="btn primary" style="width:100%" href="{{ url_for('comic.strip_page', comic=comic, day=live.date) }}">Read on from here</a>
 {% endif %}
 <h2>Browse {{ '{:,}'.format(total) }} strips by year</h2>
 <ul class="tiles">
