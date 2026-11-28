@@ -321,6 +321,8 @@ offseason_baseball: false
 idle_comic_rotation: true
 free_agent_idle_blocks: [0, 2]
 free_agent_show_hours: 48
+# Also show deals MLB Trade Rumors says are agreed but MLB hasn't listed yet, marked REPORTED.
+free_agent_show_reported: true
 comic_idle_blocks: [1, 3]
 # Comics play whole story arcs (prefs.json 'arcs') strip by strip, 'Day x of N'. The
 # story only moves on after a strip has been on screen: once it has been up for
