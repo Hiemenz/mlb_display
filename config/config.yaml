@@ -332,6 +332,10 @@ comic_ordered_only: true
 comic_sunday_strips: true
 # Web pages for browsing every strip: uv run python src/comic_web.py
 comic_server_port: 8081
+# A QR code on the comic screen that opens the current story arc on that web server (in
+# colour where the source is). Set comic_qr_host if the server runs on another machine;
+# otherwise the link uses this machine's own network address.
+comic_qr: true
 offseason_replays_per_day: 2
 offseason_replay_step_minutes: 5
 offseason_replay_delay_seconds: 30

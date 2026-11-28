@@ -159,6 +159,7 @@ SETTINGS = (
     _b("comic_ordered_only", "Comic: only arcs with checked panel order", G_REPLAY),
     _b("comic_sunday_strips", "Comic: Sunday strips on Sundays", G_REPLAY),
     _i("comic_arc_minutes", "Comic: minutes before the next strip", G_REPLAY, 1, 1440),
+    _b("comic_qr", "Comic: QR code to the story arc", G_REPLAY),
     _i("comic_server_port", "Comic web server port", G_REPLAY, 1, 65535),
     _i("offseason_replays_per_day", "Off-season replays per day", G_REPLAY, 1, 20),
     _i("offseason_replay_step_minutes", "Off-season step (min)", G_REPLAY, 1, 60),

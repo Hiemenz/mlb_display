@@ -216,6 +216,8 @@ def strip_image(comic, day):
 
 @comic_bp.route('/a/<code>')
 @comic_bp.route('/a/<code>/<comic>')
+@comic_bp.route('/A/<code>')             # paths are case-sensitive and the QR code's is upper-case
+@comic_bp.route('/A/<code>/<comic>')
 def short_arc(code, comic='peanuts'):
     """The QR code's link: `/a/DK0` (or `/a/DK0/garfield`) is the arc starting on the date `arc_code`
     encoded. Case-insensitive, because the code is printed upper-case."""

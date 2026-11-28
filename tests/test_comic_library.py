@@ -433,3 +433,15 @@ def test_mixed_panels_stitch_in_colour():
 def test_only_colour_sundays_may_have_up_to_twelve_panels(n, fill, kept):
     images, meta = cs.split_strip('1998-02-22', {i: _color_png(fill=fill) for i in range(n)})
     assert (len(images) == n) is kept and ('skipped' in meta) is not kept
+
+
+@pytest.mark.parametrize('comic', ['peanuts', 'garfield'])
+def test_the_exact_link_in_the_qr_code_opens(client, library, comic):
+    if comic != 'peanuts':
+        _store(library, ARC_A[0], comic=comic)
+        (library / comic / 'prefs.json').write_text(json.dumps(PREFS))
+    strip = fc.Strip(ARC_A[1], _panel(), 1, 3, [1965], label='Day', arc_start=ARC_A[0])
+    url = ic.arc_url({'comic_qr_host': 'pi.local', 'comic_name': comic}, strip)
+    assert url == url.upper()
+    response = client.get(url[url.index('/', len('HTTP://')):])
+    assert response.status_code == 200 and 'Day 3 of 3' in response.get_data(as_text=True)

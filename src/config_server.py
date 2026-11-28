@@ -82,6 +82,8 @@ FIELD_SPECS = [
      'help': 'When idle, show comic strips, one story arc at a time (strips from data/comics/).'},
     {'key': 'comic_arc_minutes', 'source': 'yaml', 'type': 'text', 'label': 'Comic: Minutes per Strip',
      'help': 'A strip stays at least this long; the next one follows the next time the comic is shown.'},
+    {'key': 'comic_qr', 'source': 'yaml', 'type': 'bool', 'label': 'Comic: QR Code',
+     'help': 'Show a QR code that opens the current story arc on the comic web server.'},
     {'key': 'idle_free_agent_rotation', 'source': 'yaml', 'type': 'bool', 'label': 'Free-Agent Signing Cards',
      'help': 'Off-season: rotate cards for major-league free-agent signings (old team, new team, terms).'},
     {'key': 'use_team_logos', 'source': 'yaml', 'type': 'bool', 'label': 'Team Logos'},
