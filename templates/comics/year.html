@@ -1,12 +1,17 @@
 {% extends "comics/base.html" %}
 {% block body %}
-<ul class="grid">
-{% for m, name in months %}<li><a href="{{ url_for('comic.month_page', comic=comic, year=year, month=m) }}">{{ name }}</a></li>
+<h2>Months</h2>
+<ul class="tiles">
+{% for m, name, n in months %}<li><a class="card" href="{{ url_for('comic.month_page', comic=comic, year=year, month=m) }}"><strong>{{ name[:3] }}</strong><small>{{ n }} strips</small></a></li>
 {% endfor %}
 </ul>
 {% if arcs %}<h2>Story arcs</h2>
-<ul>
-{% for first, last, n in arcs %}<li><a href="{{ url_for('comic.arc_page', start=first, comic=comic) }}">{{ first }} to {{ last }}</a> ({{ n }} strips)</li>
+<ul class="rows">
+{% for first, label, n in arcs %}<li><a class="card" href="{{ url_for('comic.arc_page', start=first, comic=comic) }}"><span>{{ label }}</span><small>{{ n }} strips</small></a></li>
 {% endfor %}
 </ul>{% endif %}
+<div class="pager">
+{% if prev %}<a class="btn" href="{{ prev }}">&larr; {{ year_before }}</a>{% endif %}
+{% if nxt %}<a class="btn next" href="{{ nxt }}">{{ year_after }} &rarr;</a>{% endif %}
+</div>
 {% endblock %}

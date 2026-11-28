@@ -1,7 +1,7 @@
 {% extends "comics/base.html" %}
 {% block body %}
-<ul class="grid">
-{% for name, n in comics %}<li><a href="{{ url_for('comic.comic_home', comic=name) }}">{{ name }} ({{ n }} strips)</a></li>
+<ul class="rows">
+{% for name, n in comics %}<li><a class="card" href="{{ url_for('comic.comic_home', comic=name) }}"><strong>{{ name|title }}</strong><small>{{ '{:,}'.format(n) }} strips</small></a></li>
 {% endfor %}
 </ul>
 {% if not comics %}<p>No comics cached yet. See scripts/build_comic_cache.py.</p>{% endif %}
