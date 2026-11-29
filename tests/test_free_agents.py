@@ -790,3 +790,29 @@ def test_reported_is_marked_in_every_layout():
                      lambda m: ifa.draw_free_agent_grid([m] * 16, {}, {}, dense=True)):
             for terms in ('1 yr / $34.5M', None):
                 assert draw(dict(reported, terms=terms)).tobytes() != draw(dict(base, terms=terms)).tobytes()
+
+
+@pytest.mark.parametrize('count, dense', [(4, False), (16, True)])
+def test_reported_tag_survives_the_dark_mode_portrait_repaste(count, dense):
+    base = dict(SIGNING, player_id=7)
+    reported = dict(base, reported=True)
+
+    def white_photo(_pid, w=ifa._PHOTO_W, h=ifa._PHOTO_H):
+        return Image.new('1', (w, h), 1)
+
+    pastes = []
+    real_paste = ifa._paste_rounded
+
+    def spy(img, photo, xy, radius=8):
+        pastes.append((xy, photo.size))
+        real_paste(img, photo, xy, radius)
+
+    config = {'dark_mode': True}
+    with patch('image_free_agents._load_headshot', side_effect=white_photo), \
+            patch('image_free_agents._paste_rounded', side_effect=spy):
+        tagged = ifa.draw_free_agent_grid([reported] * count, TEAMS, config, dense=dense)
+        plain = ifa.draw_free_agent_grid([base] * count, TEAMS, config, dense=dense)
+    (x, y), (w, h) = pastes[-1]                       # the last portrait pasted back
+    foot = (x + 6, y + h - 12, x + w - 6, y + h - 1)  # inside the rounded corners
+    assert plain.crop(foot).convert('L').getextrema() == (255, 255)
+    assert tagged.crop(foot).convert('L').getextrema() == (0, 255)
