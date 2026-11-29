@@ -9,15 +9,15 @@ This module deliberately contains NO downloader. Where strips come from is a
 Panels are stitched when a strip is loaded, in the order
 config/comic_panel_order.yaml gives, so a new order applies without a rebuild.
 
-Strips play as story arcs, one strip after another. The place is saved in
+Strips play oldest first, one after another. The place is saved in
 data/comic_progress.json and only moves when a strip has actually been on the
 screen (`mark_shown`), so nothing is skipped while the display is doing
 something else.
 """
-import hashlib
 import json
 import os
 import re
+from bisect import bisect_left
 from datetime import date, timedelta
 from datetime import date as _Date    # Strip has a field named 'date' that shadows the type
 from typing import NamedTuple, Optional, Protocol
@@ -150,26 +150,14 @@ class LocalCacheSource:
 class Strip(NamedTuple):
     date: date                # original publication date
     image: Image.Image        # RGB for a colour strip, else grayscale
-    position: int             # 0-based position within its arc
-    total: int                # strips in the arc
-    years: list               # publication years in the arc (sorted)
-    label: str = ''           # prefix for the gutter's 'n of N' counter, e.g. 'Day'
-    arc_start: Optional[_Date] = None   # first date of the arc being shown; keys the web page
-    cursor: str = 'daily'     # which saved place this strip belongs to: 'daily' or 'sunday'
-    slot: int = 0             # position in that playlist
-
-
-class Item(NamedTuple):
-    """One playlist entry."""
-    date: date
-    position: int
-    arc: list                 # the arc's strip dates
+    years: list               # publication years in the playlist (sorted), for the screen's timeline
+    cursor: str = 'in_order'  # which saved place this strip belongs to: 'in_order' or 'sunday'
 
 
 def load_prefs(comic, root=None):
     """Optional data/comics/<comic>/prefs.json.
 
-        {"favorites": ["1966-10-31"], "blocked": ["1971-03-02"], "arcs": [...]}
+        {"favorites": ["1966-10-31"], "blocked": ["1971-03-02"]}
 
     Missing or unreadable files mean no preferences. Dates are ISO strings.
     """
@@ -193,31 +181,19 @@ def parse_dates(values):
     return out
 
 
-def arc_dates(arc):
-    """The strip dates of one prefs.json arc: its stored 'dates', else every non-Sunday from start to end."""
-    try:
-        if arc.get('dates'):
-            return sorted(date.fromisoformat(x) for x in arc['dates'])
-        start, end = date.fromisoformat(arc['start']), date.fromisoformat(arc['end'])
-    except (AttributeError, KeyError, TypeError, ValueError):
-        return []
-    days = [start + timedelta(days=k) for k in range((end - start).days + 1)]
-    return [d for d in days if d.weekday() != 6]
-
-
 _CODE_EPOCH = _Date(1950, 1, 1)
 _B36 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
 
-def arc_code(start):
-    """A 3-4 character base-36 code for an arc's start date (days since 1950-01-01), as in 'DK0'.
+def date_code(when):
+    """A 3-4 character base-36 code for a date (days since 1950-01-01), as in 'DK0'.
 
-    It depends only on the date, so a printed or displayed code keeps working when the arcs are
-    rebuilt. It is upper-case alphanumeric on purpose: a QR code can then use its denser mode.
+    It depends only on the date, so a printed or displayed code keeps working. It is upper-case
+    alphanumeric on purpose: a QR code can then use its denser mode.
     """
-    n = (start - _CODE_EPOCH).days
+    n = (when - _CODE_EPOCH).days
     if n < 0:
-        raise ValueError('arc starts before 1950')
+        raise ValueError('date is before 1950')
     out = ''
     while True:
         n, r = divmod(n, 36)
@@ -226,8 +202,8 @@ def arc_code(start):
             return out
 
 
-def arc_start_from_code(code):
-    """The start date `arc_code` encoded, or None when `code` is not a valid code."""
+def date_from_code(code):
+    """The date `date_code` encoded, or None when `code` is not a valid code."""
     code = (code or '').upper()
     if not 1 <= len(code) <= 5 or any(c not in _B36 for c in code):
         return None
@@ -237,156 +213,109 @@ def arc_start_from_code(code):
         return None
 
 
-def all_arcs(prefs):
-    """Every arc in prefs as a list of its dates, oldest first."""
-    return sorted((ds for ds in (arc_dates(a) for a in prefs.get('arcs') or []) if ds), key=lambda ds: ds[0])
-
-
-def find_arc(prefs, start):
-    """(strip dates, previous arc start, next arc start) for the arc starting on `start`, or None."""
-    arcs = all_arcs(prefs)
-    for i, ds in enumerate(arcs):
-        if ds[0] == start:
-            return ds, arcs[i - 1][0] if i else None, arcs[i + 1][0] if i + 1 < len(arcs) else None
-    return None
-
-
-def _mix_key(when):
-    """A fixed shuffle key, so neighbouring arcs come from different years.
-
-    It depends only on the arc's start date: adding or removing other arcs (new
-    reading orders, a blocked strip) doesn't reshuffle the ones already there.
-    """
-    return hashlib.sha256(when.isoformat().encode()).digest()
-
-
-def _arc_playlist(arcs, keep_day, keep_arc):
-    out = []
-    for arc in sorted(arcs, key=lambda ds: _mix_key(ds[0])):
-        days = [d for d in arc if keep_day(d)]
-        if days and keep_arc(days):
-            out += [Item(d, i, days) for i, d in enumerate(days)]
-    return out
+def _wanted_days(config, source, prefs):
+    """Cached dates that aren't blocked (and are favorites, with `comic_favorites_only`), oldest first."""
+    blocked = parse_dates(prefs.get('blocked'))
+    favorites = parse_dates(prefs.get('favorites')) if config.get('comic_favorites_only', False) else None
+    return [d for d in sorted(source.available())
+            if d not in blocked and (favorites is None or d in favorites)]
 
 
 def playlist(config, source, prefs):
-    """The weekday playlist: every eligible arc, strip by strip, in a mixed order.
+    """The weekday playlist: every eligible strip's date, oldest first.
 
-    Blocked strips are always dropped, as are non-favorites with `comic_favorites_only`.
-    With `comic_ordered_only` an arc plays only if every one of its remaining strips has
-    a checked reading order, so stories never have holes. If that leaves nothing (a
-    cache that wasn't rebuilt into panels), every arc plays and a warning is printed.
-    A comic with no arcs plays its strips oldest first.
+    Sundays have their own playlist, so they are left out unless there is nothing else.
+    With `comic_ordered_only` only strips with a checked reading order play. If that leaves
+    nothing (a cache that wasn't rebuilt into panels), every strip plays and a warning is
+    printed.
     """
-    blocked = parse_dates(prefs.get('blocked'))
-    favorites = parse_dates(prefs.get('favorites')) if config.get('comic_favorites_only', False) else None
-    present = source.available()
-
-    def wanted(d):
-        return d not in blocked and (favorites is None or d in favorites)
-
-    arcs = all_arcs(prefs)
+    wanted = _wanted_days(config, source, prefs)
+    days = [d for d in wanted if d.weekday() != 6] or wanted
     ordered_only = (config.get('comic_ordered_only', False)
                     and config.get('comic_name', 'peanuts') == ORDERED_COMIC
                     and hasattr(source, 'is_checked'))
-
-    def build(checked):
-        if arcs:
-            # A strip missing from the cache is a hole too, so it counts against a checked arc.
-            if checked:
-                return _arc_playlist(arcs, wanted, lambda ds: all(d in present and source.is_checked(d) for d in ds))
-            return _arc_playlist(arcs, lambda d: wanted(d) and d in present, lambda ds: True)
-        return [Item(d, 0, [d]) for d in sorted(present)
-                if wanted(d) and (not checked or source.is_checked(d))]
-
     if ordered_only:
-        found = build(True)
+        found = [d for d in days if source.is_checked(d)]
         if found:
             return found
-        print('Comic: no fully checked arcs in the cache (rebuild it with build_comic_cache.py); showing unchecked strips')
-    return build(False)
+        if days:
+            print('Comic: no checked strips in the cache (rebuild it with build_comic_cache.py); showing unchecked strips')
+    return days
 
 
 def sunday_playlist(config, source, prefs):
-    """Sunday strips fit to show: checked order and real separate panels, in a mixed order.
+    """Sunday strips fit to show, oldest first: checked order and real separate panels.
 
     Always strict about the order, whatever `comic_ordered_only` says: many early
     Sundays are one image with the panels scrambled inside it.
     """
     if not hasattr(source, 'is_checked'):
         return []
-    blocked = parse_dates(prefs.get('blocked'))
-    favorites = parse_dates(prefs.get('favorites')) if config.get('comic_favorites_only', False) else None
-    days = [d for d in source.available()
-            if d.weekday() == 6 and d not in blocked and (favorites is None or d in favorites)
-            and source.panel_count(d) >= MIN_SUNDAY_PANELS and source.is_checked(d)]
-    return [Item(d, 0, [d]) for d in sorted(days, key=_mix_key)]
+    return [d for d in _wanted_days(config, source, prefs)
+            if d.weekday() == 6 and source.panel_count(d) >= MIN_SUNDAY_PANELS and source.is_checked(d)]
 
 
 def load_progress(comic):
-    """This comic's saved places: {'daily': {...}, 'sunday': {...}, 'shown': 'YYYY-MM-DD'}."""
+    """This comic's saved places: {'in_order': {...}, 'sunday': {...}, 'shown': 'YYYY-MM-DD'}."""
     from util import load_json_file
     entry = (load_json_file(PROGRESS_FILE) or {}).get(comic)
     return entry if isinstance(entry, dict) else {}
 
 
-def next_index(items, place, now_ts, dwell_seconds):
-    """Which playlist entry is up, given the saved `place` (the last strip actually shown).
+def next_index(days, place, now_ts, dwell_seconds):
+    """Which date in the sorted playlist is up, given the saved `place` (the last strip actually shown).
 
     That strip stays up until `dwell_seconds` after it first appeared, then the one
     after it is next. However long ago it was shown, nothing is skipped. If it has
-    since left the playlist, whatever now sits at its old position is next.
+    since left the playlist, the next later date is up. Wraps to the oldest.
     """
-    if not place:
+    try:
+        saved = date.fromisoformat((place or {}).get('date'))
+    except (TypeError, ValueError):
         return 0
-    for i, item in enumerate(items):
-        if item.date.isoformat() == place.get('date'):
-            held = 0 <= now_ts - place.get('since', 0) < dwell_seconds
-            return i if held else (i + 1) % len(items)
-    return int(place.get('index', 0)) % len(items)
+    i = bisect_left(days, saved)
+    if i < len(days) and days[i] == saved and not 0 <= now_ts - place.get('since', 0) < dwell_seconds:
+        i += 1
+    return i % len(days)
 
 
 def current_strip(config, now, source=None, prefs=None, progress=None):
     """The Strip to show now, or None when the source has nothing usable. Saves nothing.
 
     On Sundays (`comic_sunday_strips`, default on) a checked Sunday strip is shown if
-    there is one; otherwise the next strip of the current arc. Unreadable strips are
-    skipped.
+    there is one; otherwise the next weekday strip. Unreadable strips are skipped.
     """
     comic = config.get('comic_name', 'peanuts')
     source = source or LocalCacheSource(comic)
     prefs = load_prefs(comic) if prefs is None else prefs
     progress = load_progress(comic) if progress is None else progress
-    cursor, items = 'daily', []
+    cursor, days = 'in_order', []
     if now.weekday() == 6 and config.get('comic_sunday_strips', True):
-        cursor, items = 'sunday', sunday_playlist(config, source, prefs)
-    if not items:
-        cursor, items = 'daily', playlist(config, source, prefs)
-    if not items:
+        cursor, days = 'sunday', sunday_playlist(config, source, prefs)
+    if not days:
+        cursor, days = 'in_order', playlist(config, source, prefs)
+    if not days:
         return None
     dwell = max(0, int(config.get('comic_arc_minutes', 25))) * 60
-    start = next_index(items, progress.get(cursor), now.timestamp(), dwell)
-    has_arcs = cursor == 'daily' and bool(prefs.get('arcs'))
-    for offset in range(len(items)):
-        i = (start + offset) % len(items)
-        item = items[i]
-        image = source.load(item.date)
+    start = next_index(days, progress.get(cursor), now.timestamp(), dwell)
+    years = sorted({d.year for d in days})
+    for offset in range(len(days)):
+        when = days[(start + offset) % len(days)]
+        image = source.load(when)
         if image is not None:
-            return Strip(item.date, image, item.position, len(item.arc), sorted({d.year for d in item.arc}),
-                         label='Day' if has_arcs else '', arc_start=item.arc[0] if has_arcs else None,
-                         cursor=cursor, slot=i)
+            return Strip(when, image, years, cursor)
     return None
 
 
 def mark_shown(comic, strip, now):
-    """Save that `strip` is on the screen: the story moves on from here next time."""
+    """Save that `strip` is on the screen: reading moves on from here next time."""
     from util import load_json_file, save_off_results
     data = load_json_file(PROGRESS_FILE) or {}
     entry = data.get(comic) if isinstance(data.get(comic), dict) else {}
     day = strip.date.isoformat()
     place = entry.get(strip.cursor) or {}
     since = place.get('since') if place.get('date') == day else None
-    entry[strip.cursor] = {'date': day, 'index': strip.slot,
+    entry[strip.cursor] = {'date': day,
                            'since': now.timestamp() if since is None else since}
     entry['shown'] = day
     data[comic] = entry

@@ -1,4 +1,4 @@
-"""Panel cache, story playback, block/favorite flags and the comic web pages."""
+"""Panel cache, date-order playback, block/favorite flags and the comic web pages."""
 import json
 import sys
 from datetime import date, datetime, timedelta
@@ -107,45 +107,48 @@ def _source(root, unsure=()):
     return fc.LocalCacheSource('peanuts', str(root), orders=_orders(ARC_A + ARC_B + [SUN], unsure=unsure))
 
 
-def _days(items):
-    return [i.date for i in items]
+def test_strips_play_oldest_first_with_sundays_apart(library):
+    assert fc.playlist({'comic_ordered_only': True}, _source(library), PREFS) == ARC_A + ARC_B
 
 
-def test_ordered_only_drops_the_whole_arc_so_stories_have_no_holes(library):
+def test_old_arcs_in_prefs_no_longer_change_the_order(library):
+    prefs = {'arcs': [{'dates': [d.isoformat() for d in ds]} for ds in (ARC_B, ARC_A[::2])]}
+    assert fc.playlist({}, _source(library), prefs) == ARC_A + ARC_B
+
+
+def test_ordered_only_skips_just_the_unchecked_strips(library):
     src = _source(library, unsure=[ARC_A[1]])
-    assert _days(fc.playlist({'comic_ordered_only': True}, src, PREFS)) == ARC_B
-    assert sorted(_days(fc.playlist({}, src, PREFS))) == ARC_A + ARC_B
-
-
-def test_ordered_only_counts_an_uncached_strip_as_a_hole(library):
-    prefs = {'arcs': PREFS['arcs'][1:] + [{'dates': ['1965-03-01', '1965-03-05']}]}
-    assert _days(fc.playlist({'comic_ordered_only': True}, _source(library), prefs)) == ARC_B
+    assert fc.playlist({'comic_ordered_only': True}, src, {}) == [ARC_A[0], ARC_A[2]] + ARC_B
+    assert fc.playlist({}, src, {}) == ARC_A + ARC_B
 
 
 def test_ordered_only_shows_something_when_nothing_is_checked(library, capsys):
     src = fc.LocalCacheSource('peanuts', str(library), orders={})
-    assert len(fc.playlist({'comic_ordered_only': True}, src, PREFS)) == 5
+    assert fc.playlist({'comic_ordered_only': True}, src, {}) == ARC_A + ARC_B
     assert 'rebuild' in capsys.readouterr().out
 
 
 def test_blocked_and_favorites_only(library):
-    prefs = dict(PREFS, blocked=[ARC_A[1].isoformat()], favorites=[ARC_B[1].isoformat()])
-    items = fc.playlist({'comic_ordered_only': True}, _source(library, unsure=[ARC_A[1]]), prefs)
-    assert sorted(_days(items)) == [ARC_A[0], ARC_A[2]] + ARC_B     # blocked by choice: the arc still plays
-    assert _days(fc.playlist({'comic_favorites_only': True}, _source(library), prefs)) == [ARC_B[1]]
+    prefs = {'blocked': [ARC_A[1].isoformat()], 'favorites': [ARC_B[1].isoformat()]}
+    assert fc.playlist({}, _source(library), prefs) == [ARC_A[0], ARC_A[2]] + ARC_B
+    assert fc.playlist({'comic_favorites_only': True}, _source(library), prefs) == [ARC_B[1]]
 
 
-def test_without_arcs_strips_play_oldest_first(library):
-    items = fc.playlist({'comic_ordered_only': True}, _source(library, unsure=[ARC_A[0]]), {})
-    assert _days(items) == ARC_A[1:] + ARC_B + [SUN]
+def test_a_comic_with_only_sunday_strips_still_plays(library):
+    prefs = {'blocked': [d.isoformat() for d in ARC_A + ARC_B]}
+    assert fc.playlist({}, _source(library), prefs) == [SUN]
 
 
-def test_removing_an_arc_does_not_reshuffle_the_others():
-    arcs = [[date(1950 + i, 3, 2)] for i in range(12)]
-    full = _days(fc._arc_playlist(arcs, lambda d: True, lambda ds: True))
-    fewer = _days(fc._arc_playlist(arcs[1:], lambda d: True, lambda ds: True))
-    assert fewer == [d for d in full if d != arcs[0][0]]
-    assert full != sorted(full)
+@pytest.mark.parametrize('saved, since, expected', [
+    (None, 0, 0), ('junk', 0, 0),
+    ('1965-03-02', 1000, 1),            # still inside its minutes
+    ('1965-03-02', 0, 2),               # its time is up
+    ('1965-03-04', 1000, 3),            # gone from the playlist: the next later date
+    ('1975-06-03', 0, 0), ('1999-01-01', 0, 0),      # past the end: back to the oldest
+])
+def test_next_index_follows_the_dates(saved, since, expected):
+    place = None if saved is None else {'date': saved, 'since': since}
+    assert fc.next_index(ARC_A + ARC_B, place, 1100, 600) == expected
 
 
 def test_sunday_playlist_needs_checked_separate_panels(library):
@@ -154,12 +157,12 @@ def test_sunday_playlist_needs_checked_separate_panels(library):
     orders = _orders([SUN])
     orders[composite.isoformat()] = ([0], False)
     src = fc.LocalCacheSource('peanuts', str(library), orders=orders)
-    assert _days(fc.sunday_playlist({}, src, {})) == [SUN]
+    assert fc.sunday_playlist({}, src, {}) == [SUN]
     assert fc.sunday_playlist({}, src, {'blocked': [SUN.isoformat()]}) == []
     assert fc.sunday_playlist({}, object(), {}) == []
 
 
-# --- the story only moves when a strip has been shown --------------------------------
+# --- the place only moves when a strip has been shown --------------------------------
 
 def _now_showing(when, config=None):
     return fc.current_strip({'comic_ordered_only': True, **(config or {})}, when)
@@ -169,15 +172,21 @@ def test_nothing_is_skipped_however_long_between_showings(library):
     seen, when = [], MONDAY
     for _ in range(5):
         strip = _now_showing(when)
-        seen.append((strip.date, strip.position + 1, strip.total))
+        seen.append(strip.date)
         fc.mark_shown('peanuts', strip, when)
         when += timedelta(hours=7)
         if when.weekday() == 6:
             when += timedelta(days=1)
-    assert sorted(d for d, _, _ in seen) == ARC_A + ARC_B
-    arc = [(p, n) for d, p, n in seen if d in ARC_A]
-    assert arc == [(1, 3), (2, 3), (3, 3)]
-    assert _now_showing(when).date == seen[0][0]                   # wraps round
+    assert seen == ARC_A + ARC_B
+    assert _now_showing(when).date == ARC_A[0]                     # wraps round
+    assert strip.years == [1965, 1975]
+
+
+def test_a_place_saved_while_stories_played_is_ignored(library):
+    (library / 'state').mkdir(exist_ok=True)
+    (library / 'state' / 'comic_progress.json').write_text(
+        json.dumps({'peanuts': {'daily': {'date': ARC_B[1].isoformat(), 'index': 4, 'since': 0}}}))
+    assert _now_showing(MONDAY).date == ARC_A[0]
 
 
 def test_looking_without_showing_does_not_move(library):
@@ -206,11 +215,11 @@ def test_sunday_has_its_own_place(library):
     monday = _now_showing(MONDAY)
     fc.mark_shown('peanuts', monday, MONDAY)
     sunday = _now_showing(SUNDAY)
-    assert (sunday.date, sunday.cursor, sunday.label, sunday.arc_start) == (SUN, 'sunday', '', None)
+    assert (sunday.date, sunday.cursor) == (SUN, 'sunday')
     fc.mark_shown('peanuts', sunday, SUNDAY)
     assert fc.load_progress('peanuts')['shown'] == SUN.isoformat()
-    assert fc.load_progress('peanuts')['daily']['date'] == monday.date.isoformat()
-    assert _now_showing(SUNDAY, {'comic_sunday_strips': False}).cursor == 'daily'
+    assert fc.load_progress('peanuts')['in_order']['date'] == monday.date.isoformat()
+    assert _now_showing(SUNDAY, {'comic_sunday_strips': False}).cursor == 'in_order'
 
 
 def test_unloadable_and_empty(library, tmp_path):
@@ -318,15 +327,13 @@ def client(library):
 @pytest.mark.parametrize('url, text', [
     ('/comics', '6 strips'),
     ('/comics/peanuts', '1975'),
-    ('/comics/peanuts/1965', 'Story arcs'),
+    ('/comics/peanuts/1965', 'Mar'),
     ('/comics/peanuts/1965/3', '1965-03-02'),
     ('/comics/peanuts/1975/6', 'Previous'),
-    ('/comics/peanuts/strip/1965-03-02', 'day 2 of 3'),
+    ('/comics/peanuts/strip/1965-03-02', 'March 2 in every year'),
     ('/comics/peanuts/strip/1980-01-06', 'Block from display'),
     ('/comics/peanuts/today', 'On this day'),
     ('/comics/peanuts/saved/favorites', '0 strips'),
-    ('/arc/1965-03-01', 'Day 3 of 3'),
-    (f'/a/{fc.arc_code(ARC_A[0])}', 'Day 1 of 3'),
 ])
 def test_pages(client, url, text):
     response = client.get(url)
@@ -337,7 +344,7 @@ def test_pages(client, url, text):
 @pytest.mark.parametrize('url', [
     '/comics/nope', '/comics/peanuts/1999', '/comics/peanuts/1965/9', '/comics/peanuts/strip/1999-01-01',
     '/comics/peanuts/strip/junk', '/comics/peanuts/saved/other', '/comics/peanuts/img/1999-01-01',
-    '/arc/1999-01-01', '/arc/junk', '/a/!!',
+    '/arc/1965-03-01', '/a/!!', '/a/0', '/a/0/nope',
 ])
 def test_missing_pages(client, url):
     assert client.get(url).status_code == 404
@@ -346,7 +353,7 @@ def test_missing_pages(client, url):
 def test_home_redirects_and_bad_names_are_rejected(client):
     assert client.get('/').headers['Location'].endswith('/comics')
     assert client.get('/comics/..%2e').status_code in (400, 404)
-    assert client.get('/arc/1965-03-01?comic=../x').status_code == 400
+    assert client.get('/a/0/..%2e').status_code in (400, 404)
     assert '/strip/' in client.get('/comics/peanuts/random').headers['Location']
 
 
@@ -373,13 +380,13 @@ def test_flag_buttons_save_and_show(client):
 
 def test_the_strip_on_the_display_is_shown_and_marked(client):
     assert 'On the display' not in client.get('/comics/peanuts').get_data(as_text=True)
-    strip = fc.Strip(ARC_A[1], _panel(), 1, 3, [1965], label='Day', arc_start=ARC_A[0], cursor=1, slot='daily')
+    strip = fc.Strip(ARC_A[1], _panel(), [1965])
     fc.mark_shown('peanuts', strip, MONDAY)
     home = client.get('/comics/peanuts').get_data(as_text=True)
     assert 'On the display' in home and 'Tue, Mar 2, 1965' in home
-    assert '/arc/1965-03-01?comic=peanuts#on-screen' in home
-    arc = client.get('/arc/1965-03-01').get_data(as_text=True)
-    assert arc.count('id="on-screen"') == 1 and 'Jump to the one on the screen' in arc
+    assert 'Read on from here' in home and 'Story' not in home
+    month = client.get('/comics/peanuts/1965/3').get_data(as_text=True)
+    assert month.count('On the screen now') == 1
     assert 'On the screen now' in client.get('/comics/peanuts/strip/1965-03-02').get_data(as_text=True)
     assert 'On the screen now' not in client.get('/comics/peanuts/strip/1965-03-01').get_data(as_text=True)
 
@@ -449,7 +456,7 @@ def test_colour_panels_stay_in_colour_from_build_to_phone(library, client):
     assert strip.mode == 'RGB'
     served = Image.open(io.BytesIO(client.get(f'/comics/peanuts/img/{day}').data))
     assert served.mode == 'RGB' and (40, 120, 220) in [c for _, c in served.getcolors(100000)]
-    screen = ic.draw_comic_screen(fc.Strip(day, strip, 0, 1, [1998]), {})
+    screen = ic.draw_comic_screen(fc.Strip(day, strip, [1998]), {})
     assert screen.mode == '1'                                   # the e-ink screen stays black and white
 
 
@@ -478,10 +485,10 @@ def test_only_colour_sundays_may_have_up_to_twelve_panels(n, fill, kept):
 @pytest.mark.parametrize('comic', ['peanuts', 'garfield'])
 def test_the_exact_link_in_the_qr_code_opens(client, library, comic):
     if comic != 'peanuts':
-        _store(library, ARC_A[0], comic=comic)
+        _store(library, ARC_A[1], comic=comic)
         (library / comic / 'prefs.json').write_text(json.dumps(PREFS))
-    strip = fc.Strip(ARC_A[1], _panel(), 1, 3, [1965], label='Day', arc_start=ARC_A[0])
-    url = ic.arc_url({'comic_qr_host': 'pi.local', 'comic_name': comic}, strip)
+    strip = fc.Strip(ARC_A[1], _panel(), [1965])
+    url = ic.strip_url({'comic_qr_host': 'pi.local', 'comic_name': comic}, strip)
     assert url == url.upper()
-    response = client.get(url[url.index('/', len('HTTP://')):])
-    assert response.status_code == 200 and 'Day 3 of 3' in response.get_data(as_text=True)
+    response = client.get(url[url.index('/', len('HTTP://')):], follow_redirects=True)
+    assert response.status_code == 200 and response.request.path == f'/comics/{comic}/strip/{ARC_A[1]}'

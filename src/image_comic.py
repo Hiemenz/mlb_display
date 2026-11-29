@@ -1,15 +1,15 @@
 """Full-panel (800x480, 1-bit) comic strip screen.
 
 The strip is the screen: no title bar, no frame, and a slim left gutter
-that carries everything else (rotated caption, year ticks, "n of N") so the art
+that carries everything else (rotated caption, year ticks) so the art
 gets the full height. Its white scan border is trimmed first, then it is scaled
 as large as the panel allows.
 
     ┌─┬────────────────────────────────────────────┐
-    │3│ ┌────────────────────────────────────────┐ │
-    │o│ │                                        │ │
-    │f│ │         the strip, dithered            │ │
-    │5│ │                                        │ │
+    │:│ ┌────────────────────────────────────────┐ │
+    │:│ │                                        │ │
+    │:│ │         the strip, dithered            │ │
+    │:│ │                                        │ │
     │0│ │                                        │ │
     │▬│ └────────────────────────────────────────┘ │
     │-│                                            │
@@ -20,10 +20,8 @@ The page stays white paper with black ink in dark mode too (no black edges).
 """
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from fetch_comic import LocalCacheSource, Strip, arc_code, current_strip, mark_shown
-import os
-
-from image_assets import _get_font, picdir
+from fetch_comic import LocalCacheSource, Strip, current_strip, date_code, mark_shown
+from image_assets import _get_font
 
 _W, _H = 800, 480
 _GUT = 18                    # left gutter: rotated caption + year timeline
@@ -75,7 +73,7 @@ def strip_layout(size, reserve_right=0):
     return left + (right - left - w) // 2, _MARGIN + (_H - 2 * _MARGIN - h) // 2, w, h
 
 
-# --- QR code to the arc's web page ----------------------------------------------------
+# --- QR code to the strip's web page ---------------------------------------------------
 
 _QR_MODULE = 3               # px per module (the short link fits a 29-module code, ~100 px with its quiet zone)
 _QR_QUIET = 2                # white modules around it
@@ -95,23 +93,20 @@ def get_lan_ip():
         sock.close()
 
 
-def arc_url(config, strip):
-    """Where the QR code points: this strip's arc on the comic server, or None when there is no arc.
+def strip_url(config, strip):
+    """Where the QR code points: this strip's page on the comic server, or None before 1950.
 
     The link is short and all upper-case (`HTTP://HOST:8081/A/DK0`, plus `/GARFIELD` for other comics), so the QR code can use its
     denser alphanumeric mode and stays small. Scheme and host are case-insensitive and the server
-    lower-cases the rest. `DK0` is `arc_code` of the arc's first day.
+    lower-cases the rest. `DK0` is `date_code` of the strip's date.
     """
-    if strip.arc_start is None:
-        return None
     host = config.get('comic_qr_host') or get_lan_ip()
     port = config.get('comic_server_port', 8081)
     comic = config.get('comic_name', 'peanuts')
     try:
-        path = f'/a/{arc_code(strip.arc_start)}' + ('' if comic == 'peanuts' else f'/{comic}')
-    except ValueError:                                  # before 1950: no short code, use the date
-        query = '' if comic == 'peanuts' else f'?comic={comic}'
-        return f'http://{host}:{port}/arc/{strip.arc_start.isoformat()}{query}'
+        path = f'/a/{date_code(strip.date)}' + ('' if comic == 'peanuts' else f'/{comic}')
+    except ValueError:                                  # before 1950: there is no code
+        return None
     return f'http://{host}:{port}{path}'.upper()
 
 
@@ -182,21 +177,6 @@ def _years_ago(published, config):
     return max(0, ref.year - published.year - ((ref.month, ref.day) < (published.month, published.day)))
 
 
-_HAND_FONT = os.path.join(picdir, 'fonts', 'PatrickHand-Regular.ttf')   # OFL; see pic/fonts/OFL-PatrickHand.txt
-_hand_cache: dict = {}
-
-
-def _hand_font(size):
-    """Hand-lettered font for the 'Day x of N' counter (comic-strip feel); the panel font if the file is missing."""
-    if size not in _hand_cache:
-        try:
-            from PIL import ImageFont
-            _hand_cache[size] = ImageFont.truetype(_HAND_FONT, size)
-        except OSError:
-            _hand_cache[size] = _get_font(size)
-    return _hand_cache[size]
-
-
 def _vtext(img, text, font, x, y_bottom, h=14):
     """Draw `text` rotated to read bottom-to-top, its bottom end at y_bottom. Returns its length."""
     w = int(font.getlength(text)) + 2
@@ -247,7 +227,7 @@ def draw_comic_screen(strip, config):
     gray = trim_border(strip.image.convert('L'))
     ax, ay, aw, ah = strip_layout(gray.size)
     qr = None
-    if config.get('comic_qr', False) and (url := arc_url(config, strip)):
+    if config.get('comic_qr', False) and (url := strip_url(config, strip)):
         qr = qr_image(url)
     qr_xy = None
     if qr is not None:
@@ -264,7 +244,7 @@ def draw_comic_screen(strip, config):
     if qr is not None:
         img.paste(qr, qr_xy)
 
-    # Left gutter, bottom to top: caption, year ticks, "n of N" at the top.
+    # Left gutter, bottom to top: caption, then year ticks.
     small = _get_font(12)
     gx = 2
     low = _H - 6
@@ -273,12 +253,7 @@ def draw_comic_screen(strip, config):
     if ago:
         caption += f' · {ago} yr ago' if ago == 1 else f' · {ago} yrs ago'
     low -= _vtext(img, caption, small, gx, low) + 8
-    high = 6
-    if strip.total > 1:
-        count = f'{strip.label + " " if strip.label else ""}{strip.position + 1} of {strip.total}'
-        hand = _hand_font(14)
-        high += _vtext(img, count, hand, gx, high + int(hand.getlength(count)) + 2, h=16) + 8
-    _timeline(draw, strip.years, strip.date.year, _GUT - 6, high, low)
+    _timeline(draw, strip.years, strip.date.year, _GUT - 6, 6, low)
 
     return img    # always white paper, even at night: no black edges around the strip
 
@@ -295,7 +270,7 @@ def comic_idle_image(config, now, source=None, replay_running=None, load=None, a
     list (the off-season hook uses it when there are no moves to show, so the
     comic gets every block).
 
-    Rendering doesn't move the story on: call `shown(image)` once it is on screen.
+    Rendering doesn't move the reading place on: call `shown(image)` once it is on screen.
     """
     from util import load_json_file
     if not config.get('idle_comic_rotation', False):
@@ -311,7 +286,7 @@ def comic_idle_image(config, now, source=None, replay_running=None, load=None, a
     strip = current_strip(config, now, source)
     if strip is None:
         return None
-    print(f'Idle: showing comic strip from {strip.date} ({strip.position + 1}/{strip.total})')
+    print(f'Idle: showing comic strip from {strip.date}')
     image = draw_comic_screen(strip, dict(config, comic_today=now.date()))
     image.info['comic'] = (config.get('comic_name', 'peanuts'), strip, now)
     return image
@@ -328,7 +303,7 @@ def shown(image):
 
 
 def main(argv=None):
-    """CLI: preview a screen without moving the story on.
+    """CLI: preview a screen without moving the reading place on.
 
     `image_comic.py out.png` draws what would show next;
     `image_comic.py out.png --date 1966-10-31` draws that day's strip.
@@ -343,7 +318,7 @@ def main(argv=None):
     config = {'comic_name': args.comic, 'comic_ordered_only': True}
     if args.date:
         art = LocalCacheSource(args.comic).load(args.date)
-        strip = None if art is None else Strip(args.date, art, 0, 1, [args.date.year])
+        strip = None if art is None else Strip(args.date, art, [args.date.year])
     else:
         strip = current_strip(config, datetime.now())
     if strip is None:
