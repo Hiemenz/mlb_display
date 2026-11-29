@@ -110,6 +110,13 @@ def _reported_tag(draw, x0, x1, y1, size):
     _bold_centered(draw, (x0 + x1) // 2, top + 1, 'REPORTED', font, 255)
 
 
+_DENSE_TAG_SIZE = 11
+
+
+def _grid_tag_size(k):
+    return max(11, round(13 * k))
+
+
 def _sc(v, k):
     """Scale a design-size measurement by k (never below 1px)."""
     return max(1, round(v * k))
@@ -374,7 +381,7 @@ def _draw_grid_cell(img, draw, x, y, signing, team_data, cw=_CELL_W, ch=_CELL_H)
     _frame_photo(img, draw, photo, px, py, pw, ph, shadow=0, radius=S(7),
                  name=signing.get('player_name', ''))
     if signing.get('reported'):
-        _reported_tag(draw, px, px + pw - 1, py + ph - 1, max(11, S(13)))
+        _reported_tag(draw, px, px + pw - 1, py + ph - 1, _grid_tag_size(k))
 
     # FROM / old logo, arrow, TO / new logo — stacked beside the portrait
     col0 = px + pw + S(6)
@@ -440,7 +447,7 @@ def _draw_dense_cell(img, draw, x, y, signing, team_data, cell_h):
     _frame_photo(img, draw, photo, px, py, pw, ph, shadow=0, radius=6,
                  name=signing.get('player_name', ''))
     if signing.get('reported'):
-        _reported_tag(draw, px, px + pw - 1, py + ph - 1, 11)
+        _reported_tag(draw, px, px + pw - 1, py + ph - 1, _DENSE_TAG_SIZE)
     rx0, rx1 = px + pw + 6, x + _CELL_W - 8
     rw, mid = rx1 - rx0, (rx0 + rx1) // 2
     words = signing.get('player_name', '').split()
@@ -527,20 +534,23 @@ def draw_free_agent_grid(signings, team_data, config, page=1, pages=1, dense=Non
         if dense:
             _draw_dense_cell(img, draw, x, y, sg, team_data, ch)
             pw, ph = _dense_geom(ch)
-            placed.append((x + _D_PX, y + _D_PY, pw, ph, sg))
+            placed.append((x + _D_PX, y + _D_PY, pw, ph, _DENSE_TAG_SIZE, sg))
         else:
             _draw_grid_cell(img, draw, x, y, sg, team_data, cw, ch)
             k, ox, oy = _grid_geom(cw, ch)
             placed.append((x + round(ox) + _sc(_G_PX, k), y + round(oy) + _sc(_G_PY, k),
-                           _sc(_G_PHOTO_W, k), _sc(_G_PHOTO_H, k), sg))
+                           _sc(_G_PHOTO_W, k), _sc(_G_PHOTO_H, k), _grid_tag_size(k), sg))
 
     dark = config.get('dark_mode', False)
     out = _invert_if_dark(img, dark)
     if dark:   # keep every portrait a positive
-        for px, py, pw, ph, sg in placed:
+        out_draw = ImageDraw.Draw(out)
+        for px, py, pw, ph, tag_size, sg in placed:
             photo = _load_headshot(sg.get('player_id'), pw, ph)
             if photo is not None:
                 _paste_rounded(out, photo, (px, py), 5)
+                if sg.get('reported'):     # the portrait just covered the tag
+                    _reported_tag(out_draw, px, px + pw - 1, py + ph - 1, tag_size)
     return out
 
 
