@@ -154,6 +154,7 @@ SETTINGS = (
     Setting("free_agent_idle_blocks", "Idle: moves in 15-min blocks", "int_list", G_REPLAY,
             help="Comma-separated quarter-hours (0-3) of each hour that show signings/trades, e.g. 0,2."),
     _i("free_agent_show_hours", "Idle: show moves from last (hours)", G_REPLAY, 0, 504),
+    _b("free_agent_show_reported", "Idle: also show reported (not yet official) signings", G_REPLAY),
     Setting("comic_idle_blocks", "Idle: comic in 15-min blocks", "int_list", G_REPLAY,
             help="Comma-separated quarter-hours (0-3) of each hour that show the comic, e.g. 1,3."),
     _b("comic_ordered_only", "Comic: only strips with checked panel order", G_REPLAY),

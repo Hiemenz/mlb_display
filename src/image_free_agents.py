@@ -95,9 +95,19 @@ def _is_resign(signing):
 
 
 def _verb(signing):
+    if signing.get('reported'):          # agreed according to the news, not yet listed by MLB
+        return 'REPORTED'
     if signing.get('kind') == 'trade':
         return 'TRADED'
     return 'RE-SIGNED' if _is_resign(signing) else 'SIGNED'
+
+
+def _reported_tag(draw, x0, x1, y1, size):
+    """A black "REPORTED" strip across the foot of a grid card's portrait (x0..x1, bottom y1)."""
+    font = _fit_font('REPORTED', x1 - x0 - 4, size, 7)
+    top = y1 - font.size - 6
+    draw.rectangle([x0, top, x1, y1], fill=0, outline=255)
+    _bold_centered(draw, (x0 + x1) // 2, top + 1, 'REPORTED', font, 255)
 
 
 def _sc(v, k):
@@ -275,7 +285,7 @@ def draw_free_agent_screen(signing, team_data, config, page=None, total=None, br
     date = _when_label(signing)
     if date:
         # the terms band is the only place that says RE-SIGNED
-        dtxt = date if _is_resign(signing) else f'{_verb(signing)} {date}'
+        dtxt = date if _verb(signing) == 'RE-SIGNED' else f'{_verb(signing)} {date}'
         draw.text((px_end, py + 3), dtxt, font=_fit_font(dtxt, _W - 30 - px_end, 17, 12), fill=0)
 
     # FROM  ──▶  TO medallions (or one medallion for a re-signing)
@@ -299,6 +309,8 @@ def draw_free_agent_screen(signing, team_data, config, page=None, total=None, br
 
     # terms band — the focal point
     terms = signing.get('terms') or _verb(signing)
+    if signing.get('reported') and signing.get('terms'):
+        terms = f'REPORTED: {terms}'
     by0, by1 = _PY + _PHOTO_H + 20, _H - 16
     draw.rounded_rectangle([_PX - 2, by0, _W - 30, by1], 12, fill=0)
     font = _fit_font(terms, _W - 2 * _PX - 40, 46, 20)
@@ -361,6 +373,8 @@ def _draw_grid_cell(img, draw, x, y, signing, team_data, cw=_CELL_W, ch=_CELL_H)
     photo = _load_headshot(signing.get('player_id'), pw, ph)
     _frame_photo(img, draw, photo, px, py, pw, ph, shadow=0, radius=S(7),
                  name=signing.get('player_name', ''))
+    if signing.get('reported'):
+        _reported_tag(draw, px, px + pw - 1, py + ph - 1, max(11, S(13)))
 
     # FROM / old logo, arrow, TO / new logo — stacked beside the portrait
     col0 = px + pw + S(6)
@@ -390,7 +404,8 @@ def _draw_grid_cell(img, draw, x, y, signing, team_data, cw=_CELL_W, ch=_CELL_H)
     name = signing.get('player_name', '')
     nf = _fit_font(name, W - S(20), max(20, S(20)), 11)
     _bold_centered(draw, mid, ny, name, nf)
-    terms = signing.get('terms') or _verb(signing)
+    # a reported deal is tagged on its portrait, so the band has room for the terms
+    terms = signing.get('terms') or ('AGREED' if signing.get('reported') else _verb(signing))
     bh = S(24)
     bx0, bx1, by0 = px - 2, x + W - S(10), ny + nf.size + S(4)   # band's left edge = the portrait frame's
     draw.rounded_rectangle([bx0, by0, bx1, by0 + bh], S(8), fill=0)
@@ -424,6 +439,8 @@ def _draw_dense_cell(img, draw, x, y, signing, team_data, cell_h):
     photo = _load_headshot(signing.get('player_id'), pw, ph)
     _frame_photo(img, draw, photo, px, py, pw, ph, shadow=0, radius=6,
                  name=signing.get('player_name', ''))
+    if signing.get('reported'):
+        _reported_tag(draw, px, px + pw - 1, py + ph - 1, 11)
     rx0, rx1 = px + pw + 6, x + _CELL_W - 8
     rw, mid = rx1 - rx0, (rx0 + rx1) // 2
     words = signing.get('player_name', '').split()
@@ -455,7 +472,7 @@ def _draw_dense_cell(img, draw, x, y, signing, team_data, cell_h):
         ay = ly + _D_LOGO // 2
         draw.line([mid - 8, ay, mid + 3, ay], fill=0, width=3)
         draw.polygon([(mid + 9, ay), (mid + 1, ay - 6), (mid + 1, ay + 6)], fill=0)
-    terms = signing.get('terms') or _verb(signing)
+    terms = signing.get('terms') or ('AGREED' if signing.get('reported') else _verb(signing))
     draw.rounded_rectangle([rx0, pill_y, rx1, pill_y + 21], 7, fill=0)
     tf = _fit_font(terms, rw - 6, 14, 9)
     _bold_centered(draw, mid, pill_y + (21 - tf.size) // 2 - 1, terms, tf, 255)
@@ -585,6 +602,8 @@ def has_moves(config, load=None, now=None):
     if not config.get('idle_free_agent_rotation', True):
         return False
     moves = ((load or load_json_file)('free_agents.json') or {}).get('signings') or []
+    if not config.get('free_agent_show_reported', True):
+        moves = [m for m in moves if not m.get('reported')]
     if not config.get('free_agent_include_trades', True):
         moves = [m for m in moves if m.get('kind', 'signing') != 'trade']
     moves = recent_moves(moves, now or datetime.now(), config.get('free_agent_show_hours', _SHOW_HOURS))
@@ -623,10 +642,13 @@ def free_agent_idle_image(config, now, load=None, fetch=None, replay_running=Non
                 from fetch_free_agents import fetch_free_agents as fetch
             data = fetch(lookback_days=config.get('free_agent_lookback_days', 21),
                          include_trades=config.get('free_agent_include_trades', True),
+                         include_reported=config.get('free_agent_show_reported', True),
                          previous=data) or data
         except Exception as e:
             print(f'Warning: free-agent refresh failed: {e}')
     signings = data.get('signings') or []
+    if not config.get('free_agent_show_reported', True):
+        signings = [m for m in signings if not m.get('reported')]
     if not config.get('free_agent_include_trades', True):
         signings = [m for m in signings if m.get('kind', 'signing') != 'trade']
     signings = recent_moves(signings, now, config.get('free_agent_show_hours', _SHOW_HOURS))

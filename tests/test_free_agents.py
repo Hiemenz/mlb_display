@@ -293,7 +293,7 @@ def test_idle_image_refreshes_stale_data_and_survives_failures():
     fetch = MagicMock(return_value={'signings': [SIGNING]})
     img = ifa.free_agent_idle_image({}, even, load=stale, fetch=fetch,
                                     replay_running=lambda pid: False)
-    assert img is not None and fetch.call_args.kwargs == {'lookback_days': 21, 'include_trades': True, 'previous': {}}
+    assert img is not None and fetch.call_args.kwargs == {'lookback_days': 21, 'include_trades': True, 'include_reported': True, 'previous': {}}
     boom = MagicMock(side_effect=RuntimeError('x'))
     assert ifa.free_agent_idle_image({}, even, load=stale, fetch=boom,
                                      replay_running=lambda pid: False) is None
@@ -626,3 +626,167 @@ def test_timezone_aware_now_still_shows_moves():
     store = _store(**{'free_agents.json': {'fetched_at': 9e12, 'signings': [SIGNING]}, 'teams.json': TEAMS})
     assert ifa.has_moves({}, load=store, now=now)
     assert ifa.free_agent_idle_image({}, now, load=store, replay_running=lambda p: False) is not None
+
+
+# --- reported (agreed, not yet official) signings --------------------------------------
+
+def _article(title, body='The Jays are in agreement with a free agent.', published='Wed, 18 Nov 2026 18:00:00 +0000'):
+    return {'title': title, 'body': body, 'published': published}
+
+
+@pytest.mark.parametrize('title, expected', [
+    ('Blue Jays To Sign Jazz Chisholm Jr.', ('Blue Jays', 'Jazz Chisholm Jr.')),
+    ('White Sox Sign Nick Martinez', ('White Sox', 'Nick Martinez')),
+    ('Braves Re-Sign Mauricio Dubon', ('Braves', 'Mauricio Dubon')),
+    ('Cubs Agree To Sign Some Guy', ('Cubs', 'Some Guy')),
+    ('Twins To Sign Ryan Fitzgerald To Major League Deal', ('Twins', 'Ryan Fitzgerald')),
+    ('Blue Jays Sign Omar Martinez To Minors Contract', None),
+    ('Rangers To Sign Joe Jimenez To Minor League Deal', None),
+    ('Mets Re-Sign Brett Harris, Andrew Hoffmann On Minor League Deals', None),
+    ('Mets Sign A.J. Ewing To Extension', None),
+    ('Mets Extend A.J. Ewing', None),
+    ("NPB's Hanshin Tigers Close To Signing Christopher Morel", None),
+    ('Yankees Interested In Signing Some Guy', None),
+    ('Orioles Designate Braden Nett For Assignment', None),
+])
+def test_only_single_major_league_signing_headlines_count(title, expected):
+    assert ffa._parse_headline(_article(title)) == expected
+
+
+def test_a_minor_league_deal_named_only_in_the_text_is_left_out():
+    assert ffa._parse_headline(_article('Cubs Sign Some Guy', 'The Cubs gave him a minor league deal.')) is None
+
+
+@pytest.mark.parametrize('body', [
+    'x ' * 200 + 'MLBTR expects another player to land a three-year, $69MM deal.',
+    'He is paid more over the next three years, and then $24MM in the last season.',
+])
+def test_terms_further_down_or_about_a_span_of_years_are_not_trusted(body):
+    assert ffa._parse_news_terms(body) is None
+
+
+def _poll(monkeypatch, articles, txs=(), people=None, previous=None, search_code=200, today=TODAY):
+    """One fetch with a fake MLB API and feed; `people` is {name: [(id, person)]}."""
+    people = {'Jazz Man': [(7, _person(team=(147, 'New York Yankees')))]} if people is None else people
+    by_id = {pid: dict(rec, id=pid, fullName=name) for name, found in people.items() for pid, rec in found}
+    calls = []
+
+    def get(url, timeout=0):
+        calls.append(url)
+        if 'transactions' in url:
+            return _resp(200, {'transactions': list(txs)})
+        if '/people/search' in url:
+            from urllib.parse import unquote
+            name = unquote(url.split('names=')[1])
+            return _resp(search_code, {'people': [{'id': pid, 'fullName': name} for pid, _ in people.get(name, [])]})
+        return _resp(200, {'people': [by_id[int(url.split('/people/')[1].split('?')[0])]]})
+
+    monkeypatch.setattr(ffa, '_fetch_news', lambda url=None: list(articles) if url == ffa._NEWS_URL else [])
+    with patch('fetch_free_agents.requests.get', side_effect=get), patch('fetch_free_agents.save_off_results'):
+        out = ffa.fetch_free_agents(today=today, previous=previous, include_reported=True)
+    return out, calls
+
+
+NEWS_DEAL = _article('Mariners To Sign Jazz Man', 'The Mariners agreed to a two-year, $20MM deal with Jazz Man.')
+
+
+def test_an_agreed_deal_appears_as_reported(monkeypatch):
+    out, _ = _poll(monkeypatch, [NEWS_DEAL, NEWS_DEAL])
+    (move,) = out['signings']
+    assert (move['reported'], move['player_id'], move['from_team_name'], move['to_team_id'], move['terms']) == \
+        (True, 7, 'New York Yankees', '136', '2 yr / $20M')
+    assert move['date'] == '2026-11-18' and move['seen_at']
+
+
+def test_a_reported_deal_stays_after_leaving_the_feed_and_ages_out(monkeypatch):
+    first, _ = _poll(monkeypatch, [dict(NEWS_DEAL, body='No terms yet.')])
+    filled, calls = _poll(monkeypatch, [NEWS_DEAL], previous=first)
+    assert filled['signings'][0]['terms'] == '2 yr / $20M' and not any('/people/' in c for c in calls)
+    kept, _ = _poll(monkeypatch, [], previous=filled)
+    assert len(kept['signings']) == 1
+    gone, _ = _poll(monkeypatch, [], previous=kept, today=datetime(2027, 1, 1))
+    assert gone['signings'] == []
+
+
+def test_the_official_signing_replaces_the_report_without_breaking_twice(monkeypatch):
+    first, _ = _poll(monkeypatch, [NEWS_DEAL])
+    official = _tx(pid=7, name='Jazz Man', date='2026-11-19')
+    out, _ = _poll(monkeypatch, [NEWS_DEAL], txs=[official], previous=first)
+    (move,) = out['signings']
+    assert 'reported' not in move and move['seen_at'] == first['signings'][0]['seen_at']
+    again, _ = _poll(monkeypatch, [NEWS_DEAL], txs=[official], previous=out)
+    assert len(again['signings']) == 1 and 'reported' not in again['signings'][0]
+
+
+def test_an_official_minor_league_record_also_ends_the_report(monkeypatch):
+    first, _ = _poll(monkeypatch, [NEWS_DEAL])
+    minor = _tx(pid=7, desc='signed free agent to a minor league contract.')
+    out, _ = _poll(monkeypatch, [NEWS_DEAL], txs=[minor], previous=first)
+    assert out['signings'] == []
+
+
+def test_last_years_signing_does_not_hide_a_new_report(monkeypatch):
+    out, _ = _poll(monkeypatch, [NEWS_DEAL], txs=[_tx(pid=7, desc='minor league contract', date='2026-11-01')])
+    assert [m['reported'] for m in out['signings']] == [True]
+
+
+@pytest.mark.parametrize('people', [
+    {},                                                                       # MLB doesn't know the name
+    {'Jazz Man': [(7, _person(debut=None))]},                                 # never played in the majors
+    {'Jazz Man': [(7, _person()), (8, _person())]},                           # two players: can't tell
+])
+def test_unclear_players_are_skipped_and_not_looked_up_again(monkeypatch, people):
+    out, _ = _poll(monkeypatch, [NEWS_DEAL], people=people)
+    assert out['signings'] == [] and out['skipped'] == ['news:jazz man:2026-11-18']
+    again, calls = _poll(monkeypatch, [NEWS_DEAL], people=people, previous=out)
+    assert again['skipped'] == out['skipped'] and not any('/people/' in c for c in calls)
+
+
+def test_a_failed_player_search_is_retried(monkeypatch):
+    out, _ = _poll(monkeypatch, [NEWS_DEAL], search_code=500)
+    assert out['signings'] == [] and out['skipped'] == []
+    with patch('fetch_free_agents.requests.get', side_effect=OSError('x')):
+        assert ffa._find_players('Jazz Man') is None
+
+
+@pytest.mark.parametrize('article', [
+    _article('Mariners To Sign Jazz Man', published='Sat, 01 Aug 2026 18:00:00 +0000'),   # too old
+    _article('Mariners To Sign Jazz Man', published='junk'),
+    {'title': 'Mariners To Sign Jazz Man', 'body': ''},
+])
+def test_old_or_undated_articles_are_ignored(monkeypatch, article):
+    assert _poll(monkeypatch, [article])[0]['signings'] == []
+
+
+def test_later_feed_pages_are_read_until_one_is_empty(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ffa, '_fetch_news', lambda url=None: seen.append(url) or ([NEWS_DEAL] if len(seen) < 2 else []))
+    assert ffa._fetch_news_pages() == [NEWS_DEAL] and seen == [ffa._NEWS_URL, ffa._NEWS_URL + '?paged=2']
+
+
+def test_reported_deals_can_be_switched_off_for_the_screen(monkeypatch):
+    move = {'kind': 'signing', 'reported': True, 'date': '2026-11-19', 'player_name': 'Jazz Man', 'player_id': 7,
+            'from_team_id': '147', 'to_team_id': '136', 'terms': None}
+
+    def load(name):
+        return {'signings': [move], 'fetched_at': 1e12} if name == 'free_agents.json' else {}
+
+    now = datetime(2026, 11, 19, 12, 0)
+    assert ifa.has_moves({}, load=load, now=now)
+    assert not ifa.has_moves({'free_agent_show_reported': False}, load=load, now=now)
+    kw = dict(load=load, replay_running=lambda pid: False, now_ts=1e9)
+    assert ifa.free_agent_idle_image({'free_agent_show_reported': False}, now, **kw) is None
+
+
+def test_reported_is_marked_in_every_layout():
+    base = {'kind': 'signing', 'date': '2026-11-19', 'player_name': 'Jazz Man', 'player_id': 7, 'position': '2B',
+            'from_team_id': '147', 'from_team_name': 'New York Yankees', 'to_team_id': '141',
+            'to_team_name': 'Toronto Blue Jays', 'terms': '1 yr / $34.5M'}
+    reported = dict(base, reported=True)
+    assert ifa._verb(reported) == 'REPORTED' and ifa._verb(base) == 'SIGNED'
+    with patch('image_free_agents._load_headshot', return_value=None):
+        for draw in (lambda m: ifa.draw_free_agent_screen(m, {}, {}),
+                     lambda m: ifa.draw_free_agent_grid([m] * 4, {}, {}, dense=False),
+                     lambda m: ifa.draw_free_agent_grid([m] * 16, {}, {}, dense=True)):
+            for terms in ('1 yr / $34.5M', None):
+                assert draw(dict(reported, terms=terms)).tobytes() != draw(dict(base, terms=terms)).tobytes()
