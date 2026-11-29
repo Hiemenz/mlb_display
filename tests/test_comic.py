@@ -90,7 +90,7 @@ PANEL = 800 * 480
 
 
 def _strip(aspect, years=(1963, 1971, 1999), idx=0):
-    return fc.Strip(date(years[idx], 11, 7), placeholder(aspect), idx, len(years), list(years))
+    return fc.Strip(date(years[idx], 11, 7), placeholder(aspect), list(years))
 
 
 @pytest.mark.parametrize('name,aspect', SHAPES.items())
@@ -128,7 +128,7 @@ def test_dark_mode_keeps_white_paper_no_black_edges():
 
 
 def test_single_strip_and_single_year_render():
-    one = fc.Strip(date(1963, 11, 7), placeholder(3.5), 0, 1, [1963])
+    one = fc.Strip(date(1963, 11, 7), placeholder(3.5), [1963])
     assert ic.draw_comic_screen(one, {}).size == (800, 480)
 
 
@@ -384,7 +384,7 @@ def test_load_prefs(tmp_path):
 def test_caption_years_ago_and_note():
     assert ic._years_ago(date(1966, 11, 8), {'comic_today': date(2026, 11, 7)}) == 59
     assert ic._years_ago(date(1966, 11, 7), {'comic_today': date(2026, 11, 7)}) == 60
-    s = fc.Strip(date(1966, 11, 7), placeholder(3.5, 40), 1, 7, [1966], 'Day')
+    s = fc.Strip(date(1966, 11, 7), placeholder(3.5, 40), [1966])
     assert ic.draw_comic_screen(s, {'comic_today': date(2026, 11, 7)}).size == (800, 480)
 
 
@@ -400,7 +400,7 @@ def test_cli_success(tmp_path, monkeypatch):
     dated = tmp_path / 'd.png'
     assert ic.main([str(dated), '--date', '1966-10-31']) == 0 and dated.exists()
     assert ic.main([str(dated), '--date', '1966-11-01']) == 1
-    s = fc.Strip(date(1966, 10, 31), placeholder(3.5, 40), 0, 1, [1966])
+    s = fc.Strip(date(1966, 10, 31), placeholder(3.5, 40), [1966])
     monkeypatch.setattr(ic, 'current_strip', lambda *a, **k: s)
     out = tmp_path / 'o.png'
     assert ic.main([str(out)]) == 0 and out.exists()
@@ -451,10 +451,6 @@ def test_resolve_morning_comic_block(monkeypatch):
     monkeypatch.setattr(m, '_local_now', lambda c: datetime(2026, 6, 2, 8, 0))
     ctx = m._resolve_target_date(argparse.Namespace(date=None), cfg)
     assert ctx.mode_override == 'comic' and ctx.showing_previous_day is False
-
-
-# --- arc mode ----------------------------------------------------------------------
-
 
 
 # --- arc detection (comic_arcs) -------------------------------------------------------
@@ -649,55 +645,21 @@ def test_find_arcs_splits_a_linked_chain_across_a_long_gap():
     assert [len(a) for a in arcs if a[0].year < 1971] == [3, 3]
 
 
-# --- arcs mode: one arc per day, played in order ---------------------------------------
-
-def _arc_prefs():
-    return {'arcs': [
-        {'start': '1970-01-05', 'end': '1970-01-07', 'dates': ['1970-01-05', '1970-01-06', '1970-01-07']},
-        {'start': '1960-03-04', 'end': '1960-03-07'},          # no 'dates': Fri, Sat, (Sun skipped), Mon
-        {'start': 'x', 'end': 'y'}, 'junk', {'dates': ['bad']},
-    ]}
-
-
-def _arc_src():
-    ds = [date(1970, 1, 5), date(1970, 1, 6), date(1970, 1, 7), date(1960, 3, 4), date(1960, 3, 5), date(1960, 3, 7)]
-    return FakeSource(ds, {d: placeholder(3.5, 40) for d in ds})
-
-
-def test_arc_dates_variants():
-    assert fc.arc_dates({'dates': ['1970-01-06', '1970-01-05']}) == [date(1970, 1, 5), date(1970, 1, 6)]
-    assert fc.arc_dates({'start': '1960-03-04', 'end': '1960-03-07'}) == [date(1960, 3, 4), date(1960, 3, 5), date(1960, 3, 7)]
-    assert fc.arc_dates({'start': 'x', 'end': 'y'}) == [] and fc.arc_dates('junk') == []
-
-
-
-
-
-
-
-
-
-
-
-
 # --- QR code + web server -----------------------------------------------------------------
 
-def _arc_strip_obj(aspect=3.5, arc_start=date(1970, 1, 5)):
-    return fc.Strip(date(1970, 1, 6), placeholder(aspect, 120), 1, 3, [1970], label='Day', arc_start=arc_start)
+def _strip_obj(aspect=3.5, when=date(1970, 1, 6)):
+    return fc.Strip(when, placeholder(aspect, 120), [1970])
 
 
-def test_arc_url_variants(monkeypatch):
-    s = _arc_strip_obj()
+def test_strip_url_variants(monkeypatch):
+    s = _strip_obj()
     cfg = {'comic_qr_host': 'pi.local', 'comic_server_port': 9000}
-    code = fc.arc_code(date(1970, 1, 5))
-    assert ic.arc_url(cfg, s) == f'HTTP://PI.LOCAL:9000/A/{code}'
-    assert ic.arc_url({'comic_qr_host': 'h', 'comic_name': 'garfield'}, s) == f'HTTP://H:8081/A/{code}/GARFIELD'
-    old = s._replace(arc_start=date(1949, 12, 31))      # no short code before 1950: fall back to the date link
-    assert ic.arc_url({'comic_qr_host': 'h', 'comic_name': 'garfield'}, old) == 'http://h:8081/arc/1949-12-31?comic=garfield'
-    assert ic.arc_url(cfg, old) == 'http://pi.local:9000/arc/1949-12-31'
-    assert ic.arc_url(cfg, s._replace(arc_start=None)) is None
+    code = fc.date_code(date(1970, 1, 6))
+    assert ic.strip_url(cfg, s) == f'HTTP://PI.LOCAL:9000/A/{code}'
+    assert ic.strip_url({'comic_qr_host': 'h', 'comic_name': 'garfield'}, s) == f'HTTP://H:8081/A/{code}/GARFIELD'
+    assert ic.strip_url(cfg, _strip_obj(when=date(1949, 12, 31))) is None
     monkeypatch.setattr(ic, 'get_lan_ip', lambda: '192.0.2.1')
-    assert ic.arc_url({}, s).startswith('HTTP://192.0.2.1:8081/')
+    assert ic.strip_url({}, s).startswith('HTTP://192.0.2.1:8081/')
 
 
 def test_get_lan_ip_real_and_failing(monkeypatch):
@@ -728,17 +690,17 @@ def test_qr_image_is_square_and_has_quiet_zone():
 def test_qr_drawn_under_wide_strip_and_beside_tall_strip():
     cfg = {'comic_qr': True, 'comic_qr_host': '192.0.2.1'}
     for aspect in (3.6, 1.2, 1.7):                              # wide strip, tall (side margin), then one that fills both ways
-        s = _arc_strip_obj(aspect)
+        s = _strip_obj(aspect)
         with_qr = ic.draw_comic_screen(s, cfg)
         without = ic.draw_comic_screen(s, {})
         assert with_qr.tobytes() != without.tobytes() and with_qr.size == (800, 480)
-        qr = ic.qr_image(ic.arc_url(cfg, s))
+        qr = ic.qr_image(ic.strip_url(cfg, s))
         corner = with_qr.crop((800 - qr.size[0] - 2, 480 - qr.size[1] - 2, 800, 480)) if aspect < 2 else \
             with_qr.crop((20, 480 - qr.size[1] - 2, 20 + qr.size[0], 480))
         assert any(p == 0 for p in corner.getdata())            # ink in the QR spot
-    off = ic.draw_comic_screen(_arc_strip_obj(), {'comic_qr': False})
+    off = ic.draw_comic_screen(_strip_obj(), {'comic_qr': False})
     assert off.size == (800, 480)
-    assert ic.draw_comic_screen(_arc_strip_obj(arc_start=None), cfg).size == (800, 480)   # no arc -> no QR
+    assert ic.draw_comic_screen(_strip_obj(when=date(1949, 12, 31)), cfg).size == (800, 480)   # no code -> no QR
 
 
 def test_strip_layout_reserve_right_shrinks_strip():
@@ -747,87 +709,35 @@ def test_strip_layout_reserve_right_shrinks_strip():
     assert reserved[2] <= full[2] and reserved[0] + reserved[2] <= 800 - 2 - 70
 
 
-def _client(tmp_path, monkeypatch, arcs=True):
-    import json
-    import comic_server as cs
-    from flask import Flask
-    root = tmp_path / 'peanuts'
-    _write(root / '1970-01-05.png')
-    _write(root / '1970-01-06.png')
-    _write(root / '1971-02-01.png')
-    prefs = {'arcs': [{'start': '1970-01-05', 'end': '1970-01-06', 'dates': ['1970-01-05', '1970-01-06']},
-                      {'start': '1971-02-01', 'end': '1971-02-03', 'dates': ['1971-02-01']}]} if arcs else {}
-    (root / 'prefs.json').write_text(json.dumps(prefs))
-    monkeypatch.setattr(fc, 'COMICS_DIR', str(tmp_path))
-    monkeypatch.setattr(fc.LocalCacheSource, '__init__',
-                        lambda self, comic='peanuts', root=None: (setattr(self, 'comic', comic),
-                                                                  setattr(self, 'dir', str(tmp_path / comic)))[0])
-    app = Flask(__name__)
-    app.register_blueprint(cs.comic_bp)
-    return app.test_client()
-
-
-
-
-def test_arc_code_round_trip_and_invalid():
+def test_date_code_round_trip_and_invalid():
     for d in (date(1950, 10, 2), date(1970, 1, 5), date(1987, 11, 25), date(2000, 2, 13), date(2026, 11, 9)):
-        code = fc.arc_code(d)
+        code = fc.date_code(d)
         assert code == code.upper() and 1 <= len(code) <= 4
-        assert fc.arc_start_from_code(code) == d and fc.arc_start_from_code(code.lower()) == d
-    assert fc.arc_code(date(1950, 1, 1)) == '0'
+        assert fc.date_from_code(code) == d and fc.date_from_code(code.lower()) == d
+    assert fc.date_code(date(1950, 1, 1)) == '0'
     with pytest.raises(ValueError):
-        fc.arc_code(date(1949, 12, 31))
+        fc.date_code(date(1949, 12, 31))
     for bad in ('', None, '!!', 'ABCDEF', 'a b', 'ZZZZZ'):    # empty, junk, too long, past the max date
-        assert fc.arc_start_from_code(bad) is None
+        assert fc.date_from_code(bad) is None
 
 
-
-
-def test_qr_for_arc_url_is_alphanumeric_and_compact():
+def test_qr_for_strip_url_is_alphanumeric_and_compact():
     import segno
-    url = ic.arc_url({'comic_qr_host': '192.168.100.123'}, _arc_strip_obj(arc_start=date(1987, 11, 25)))
+    url = ic.strip_url({'comic_qr_host': '192.168.100.123'}, _strip_obj(when=date(1987, 11, 25)))
     assert segno.make(url, error='h').mode == 'alphanumeric'
     assert ic.qr_image(url).size[0] == (29 + 4) * 3        # 29 modules + quiet zone at 3 px
 
 
-
-
-
-
 def test_config_server_registers_comic_blueprint():
     import config_server
-    assert 'comic.arc_page' in {r.endpoint for r in config_server.app.url_map.iter_rules()}
-
-
-def test_find_arc_neighbors():
-    prefs = _arc_prefs()
-    ds, prev, nxt = fc.find_arc(prefs, date(1970, 1, 5))
-    assert len(ds) == 3 and prev == date(1960, 3, 4) and nxt is None
-    assert fc.find_arc(prefs, date(2000, 1, 1)) is None
-    assert fc.find_arc({}, date(1970, 1, 5)) is None
+    assert 'comic.short_strip' in {r.endpoint for r in config_server.app.url_map.iter_rules()}
 
 
 # --- review fixes -----------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_years_ago_singular_and_local_date():
     assert ic._years_ago(date(1965, 11, 7), {'comic_today': date(2026, 11, 7)}) == 61
-    s = fc.Strip(date(1965, 11, 8), placeholder(3.5, 40), 0, 1, [1965])
+    s = fc.Strip(date(1965, 11, 8), placeholder(3.5, 40), [1965])
     seen = {}
     from unittest.mock import patch as _patch
     with _patch.object(ic, 'draw_comic_screen', lambda strip, cfg: seen.update(cfg=cfg) or Image.new('1', (1, 1))), \
@@ -853,18 +763,6 @@ def test_local_source_available(tmp_path):
     (tmp_path / 'peanuts' / 'readme.txt').write_text('x')
     assert fc.LocalCacheSource('peanuts', str(tmp_path)).available() == {date(1966, 10, 31)}
     assert fc.LocalCacheSource('nope', str(tmp_path)).available() == set()
-
-
-def test_counter_uses_hand_font_and_falls_back(monkeypatch):
-    f = ic._hand_font(14)
-    assert f is ic._hand_font(14) and f.getlength('Day 3 of 14') > 0
-    assert 'PatrickHand' in str(getattr(f, 'path', ''))
-    monkeypatch.setattr(ic, '_HAND_FONT', '/nonexistent/font.ttf')
-    ic._hand_cache.clear()
-    try:
-        assert ic._hand_font(14).getlength('Day 3 of 14') > 0         # panel font instead of a crash
-    finally:
-        ic._hand_cache.clear()
 
 
 def test_snoopy_head_has_ink_and_white_face_and_logo_sits_mid_code():

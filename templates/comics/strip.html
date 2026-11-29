@@ -2,12 +2,11 @@
 {% block body %}
 {% set s = strip %}
 <figure class="card{% if s.live %} now{% endif %}">
-<figcaption><span class="num">{% if arc %}Story arc: day {{ arc_day }} of {{ arc_len }}{% endif %}</span>{% include "comics/_tags.html" %}</figcaption>
+{% if s.live or s.favorite or s.blocked or s.unchecked %}<figcaption>{% include "comics/_tags.html" %}</figcaption>{% endif %}
 <a class="art" href="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}" title="Open full size"><img src="{{ url_for('comic.strip_image', comic=comic, day=s.date) }}" alt="{{ comic }} strip, {{ s.date }}"></a>
 </figure>
 {% include "comics/_pager.html" %}
 <div class="actions">
-{% if arc %}<a class="btn primary" style="grid-column:1/-1" href="{{ arc }}">Read the whole story</a>{% endif %}
 <a class="btn" style="grid-column:1/-1" href="{{ same_day }}">{{ same_day_name }} in every year</a>
 {% for kind, active, add, remove in [('favorites', s.favorite, '&#9825; Favorite', '&#9829; Remove favorite'), ('blocked', s.blocked, 'Block from display', 'Unblock')] %}
 <form method="post" action="{{ url_for('comic.flag_strip', comic=comic, day=s.date) }}">

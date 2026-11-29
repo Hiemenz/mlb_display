@@ -1,19 +1,19 @@
-"""Web pages for the whole comic library, and for the arc the screen's QR code opens.
+"""Web pages for the whole comic library, and for the strip the screen's QR code opens.
 
 A Flask blueprint, served on its own by src/comic_web.py and also registered on
 the config server (src/config_server.py):
 
     /comics                              every comic in data/comics
     /comics/<comic>                      years, on this day, random, favorites, blocked
-    /comics/<comic>/<year>               the year's months and story arcs
+    /comics/<comic>/<year>               the year's months
     /comics/<comic>/<year>/<month>       every strip that month
-    /comics/<comic>/strip/<date>         one strip: previous/next, arc, favorite/block
+    /comics/<comic>/strip/<date>         one strip: previous/next, favorite/block
     /comics/<comic>/today                this calendar day in every year
     /comics/<comic>/day/<month>/<day>    any calendar day in every year
     /comics/<comic>/random               a random strip
     /comics/<comic>/saved/<kind>         favorites or blocked
     /comics/<comic>/img/<date>           one strip's image
-    /arc/<date>, /a/<code>[/<comic>]     a story arc, in order (the QR code's link)
+    /a/<code>[/<comic>]                  one strip, from its short code (the QR code's link)
 
 Strips come from the local, gitignored data/comics cache and are served to your
 own LAN only (no authentication, like the config server), so the artwork never
@@ -76,10 +76,6 @@ def _nice(day):
     return f'{day.strftime("%a, %b")} {day.day}, {day.year}'
 
 
-def _short(day):
-    return f'{day.strftime("%b")} {day.day}'
-
-
 def _on_display(comic):
     """ISO date of the strip last sent to the screen, or None if it isn't in the cache."""
     shown = fc.load_progress(comic).get('shown')
@@ -121,15 +117,11 @@ def comic_home(comic):
     years: dict = {}
     for d in days:
         years[d.year] = years.get(d.year, 0) + 1
-    shown, live, live_arc = _on_display(comic), None, None
+    shown, live = _on_display(comic), None
     if shown:
-        prefs, when = fc.load_prefs(comic), date.fromisoformat(shown)
-        live = _cards(source, prefs, [when], shown)[0]
-        arc = next((ds for ds in fc.all_arcs(prefs) if when in ds), None)
-        if arc:
-            live_arc = url_for('comic.arc_page', start=arc[0].isoformat(), comic=comic, _anchor='on-screen')
+        live = _cards(source, fc.load_prefs(comic), [date.fromisoformat(shown)], shown)[0]
     return render_template('comics/home.html', title=comic.title(), comic=comic, total=len(days),
-                           years=sorted(years.items()), live=live, live_arc=live_arc)
+                           years=sorted(years.items()), live=live)
 
 
 @comic_bp.route('/comics/<comic>/<int:year>')
@@ -141,8 +133,6 @@ def year_page(comic, year):
             counts[d.month] = counts.get(d.month, 0) + 1
     if not counts:
         abort(404)
-    arcs = [(ds[0].isoformat(), f'{_short(ds[0])} \u2013 {_short(ds[-1])}', len(ds))
-            for ds in fc.all_arcs(fc.load_prefs(comic)) if ds[0].year == year]
     years = sorted({d.year for d in days})
     i = years.index(year)
     before = years[i - 1] if i else None
@@ -152,7 +142,7 @@ def year_page(comic, year):
         return url_for('comic.year_page', comic=comic, year=y) if y else None
 
     return render_template('comics/year.html', title=f'{comic.title()} {year}', comic=comic, year=year,
-                           months=[(m, MONTHS[m - 1], counts[m]) for m in sorted(counts)], arcs=arcs,
+                           months=[(m, MONTHS[m - 1], counts[m]) for m in sorted(counts)],
                            prev=link(before), nxt=link(after), year_before=before, year_after=after)
 
 
@@ -229,7 +219,6 @@ def strip_page(comic, day):
         abort(404)
     i = days.index(when)
     prefs = fc.load_prefs(comic)
-    arc = next((ds for ds in fc.all_arcs(prefs) if when in ds), None)
 
     def link(d):
         return url_for('comic.strip_page', comic=comic, day=d.isoformat())
@@ -239,10 +228,8 @@ def strip_page(comic, day):
         strip=_cards(source, prefs, [when], _on_display(comic))[0], prev=link(days[i - 1]) if i else None,
         nxt=link(days[i + 1]) if i + 1 < len(days) else None,
         up=url_for('comic.month_page', comic=comic, year=when.year, month=when.month),
-        arc=url_for('comic.arc_page', start=arc[0].isoformat(), comic=comic) if arc else None,
         same_day=url_for('comic.day_page', comic=comic, month=when.month, day=when.day),
-        same_day_name=f'{MONTHS[when.month - 1]} {when.day}',
-        arc_day=arc.index(when) + 1 if arc else 0, arc_len=len(arc) if arc else 0)
+        same_day_name=f'{MONTHS[when.month - 1]} {when.day}')
 
 
 def _same_origin():
@@ -287,28 +274,14 @@ def strip_image(comic, day):
 @comic_bp.route('/a/<code>/<comic>')
 @comic_bp.route('/A/<code>')             # paths are case-sensitive and the QR code's is upper-case
 @comic_bp.route('/A/<code>/<comic>')
-def short_arc(code, comic='peanuts'):
-    """The QR code's link: `/a/DK0` (or `/a/DK0/garfield`) is the arc starting on the date `arc_code`
+def short_strip(code, comic='peanuts'):
+    """The QR code's link: `/a/DK0` (or `/a/DK0/garfield`) is the strip of the date `date_code`
     encoded. Case-insensitive, because the code is printed upper-case."""
-    start = fc.arc_start_from_code(code)
-    if start is None:
+    when = fc.date_from_code(code)
+    if when is None:
         abort(404)
-    return _arc_response(_comic_name(comic.lower()), start)
-
-
-@comic_bp.route('/arc/<start>')
-def arc_page(start):
-    return _arc_response(_comic_name(), _parse_day(start))
-
-
-def _arc_response(comic, start):
-    found = fc.find_arc(fc.load_prefs(comic), start)
-    if found is None:
+    name = _comic_name(comic.lower())
+    _, days = _library(name)
+    if when not in days:
         abort(404)
-    ds, prev, nxt = found
-
-    def link(d):
-        return url_for('comic.arc_page', start=d.isoformat(), comic=comic) if d else None
-
-    return _listing(comic, f'Story arc: {_short(ds[0])} \u2013 {_short(ds[-1])}, {ds[-1].year}',
-                    fc.LocalCacheSource(comic), ds, prev=link(prev), nxt=link(nxt), numbered=True)
+    return redirect(url_for('comic.strip_page', comic=name, day=when.isoformat()))
