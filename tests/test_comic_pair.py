@@ -102,6 +102,7 @@ def test_years_ago_sits_by_the_qr_code(monkeypatch):
     drawn, rail = [], []
     monkeypatch.setattr(ic, '_draw_ago', lambda draw, ago, xy, width: drawn.append(ago))
     monkeypatch.setattr(ic, '_timeline', lambda draw, years, when, lines: rail.append(lines))
+    monkeypatch.setattr(ic, '_draw_title', lambda draw, text, space: False)
     strip = pick(Source([2, 3, 4, 4]), pair=False)
     config = {'comic_today': date(2026, 11, 30), 'comic_qr_host': 'comics.local'}
     ic.draw_comic_screen(strip, dict(config, comic_qr=True))
@@ -130,3 +131,37 @@ def test_stacked_strips_never_shrink_to_make_room_for_the_qr_code(monkeypatch, s
                                      'comic_today': date(2026, 11, 30)})
     assert boxes[:2] == boxes[2:]
     assert bool(drawn) is shown
+
+
+def test_title_names_the_day_or_both_days():
+    image = Image.new('L', (10, 10))
+
+    def title(a, b=None):
+        partner = None if b is None else fc.Strip(b, image, [b.year])
+        return ic._title_text(fc.Strip(a, image, [a.year], partner=partner))
+
+    assert title(date(1992, 5, 20)) == 'WEDNESDAY, MAY 20, 1992'
+    assert title(DAYS[0], DAYS[1]) == 'DECEMBER 9 & 10, 1991'
+    assert title(date(1991, 7, 31), date(1991, 8, 1)) == 'JULY 31 & AUGUST 1, 1991'
+    assert title(date(1991, 12, 31), date(1992, 1, 1)) == 'DECEMBER 31, 1991 & JANUARY 1, 1992'
+
+
+@pytest.mark.parametrize('space,fits', [(130, True), (60, True), (30, False), (2, False)])
+def test_title_is_drawn_only_in_room_above_the_art(space, fits):
+    img = Image.new('1', (800, 480), 1)
+    assert ic._draw_title(ImageDraw.Draw(img), 'WEDNESDAY, SEPTEMBER 30, 1992', space) is fits
+    box = ImageOps.invert(img.convert('L')).getbbox()
+    if not fits:
+        assert box is None
+    else:
+        left, top, right, bottom = box
+        assert ic._GUT <= left and right <= 800 and 0 <= top and bottom <= space
+
+
+@pytest.mark.parametrize('size,titled', [((900, 270), True), ((900, 560), False)])
+def test_date_moves_from_the_rail_to_the_title(monkeypatch, size, titled):
+    rail = []
+    monkeypatch.setattr(ic, '_timeline', lambda draw, years, when, lines: rail.append(lines))
+    ic.draw_comic_screen(fc.Strip(DAYS[0], Image.new('L', size, 0), [1991]),
+                         {'comic_today': date(2026, 11, 30)})
+    assert rail == [['34 yrs', 'ago'] if titled else ['Dec 9', '34 yrs', 'ago']]

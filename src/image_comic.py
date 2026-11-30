@@ -17,7 +17,9 @@ is trimmed first, then it is scaled as large as the panel allows.
 
 The page stays white paper with black ink in dark mode too (no black edges).
 """
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+import os
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from fetch_comic import LocalCacheSource, Strip, current_strip, date_code, mark_shown
 from image_assets import _get_font
@@ -177,6 +179,37 @@ _LINE_H = 16                 # between the lines of text beside the tag
 _TEXT_X = 19                 # centre of the tag and its text
 
 
+def _title_text(strip):
+    """The date as the title: the weekday and day, or both days of a shared screen."""
+    first = strip.date
+    if strip.partner is None:
+        text = f'{first:%A}, {first:%B} {first.day}, {first.year}'
+    else:
+        second = strip.partner.date
+        if second.year != first.year:
+            text = f'{first:%B} {first.day}, {first.year} & {second:%B} {second.day}, {second.year}'
+        elif second.month != first.month:
+            text = f'{first:%B} {first.day} & {second:%B} {second.day}, {first.year}'
+        else:
+            text = f'{first:%B} {first.day} & {second.day}, {first.year}'
+    return text.upper()
+
+
+def _draw_title(draw, text, space):
+    """Write `text` big in the blank `space` px above the art. False when it doesn't fit.
+
+    It uses the largest size that fits; the art is never moved or shrunk for it.
+    """
+    for size in range(_TITLE_MAX, _TITLE_MIN - 1, -2):
+        font = ImageFont.truetype(_TITLE_FONT, size)
+        left, top, right, bottom = font.getbbox(text)
+        if right - left <= _W - _GUT - 2 * _MARGIN - 8 and bottom - top <= space - 12:
+            draw.fontmode = '1'
+            draw.text(((_GUT + _W - right - left) // 2, (space - top - bottom) // 2), text, font=font, fill=0)
+            return True
+    return False
+
+
 def _ago_text(ago):
     return f'{ago} yr ago' if ago == 1 else f'{ago} yrs ago'
 
@@ -188,7 +221,7 @@ def _draw_ago(draw, ago, qr_xy, qr_width):
     draw.text((x + qr_width // 2, y - 2), _ago_text(ago), font=_get_font(15), fill=0, anchor='mb')
 
 
-def _date_lines(strip, ago):
+def _date_lines(strip, ago, dated=True):
     """The short lines under the year tag: the day(s), then how long ago unless `ago` is 0.
 
     The tag names the first strip's year, so a year is only written here when a
@@ -205,6 +238,8 @@ def _date_lines(strip, ago):
             lines = [day, f'{_MONTHS[second.month - 1]} {second.day}']
             if second.year != first.year:
                 lines.append(str(second.year))
+    if not dated:
+        lines = []
     if ago:
         lines += [_ago_text(ago).rsplit(' ', 1)[0], 'ago']
     return lines
@@ -256,6 +291,9 @@ def _timeline(draw, years, when, lines):
 
 
 _AGO_H = 20                  # room for the "years ago" line on top of the QR code
+_TITLE_FONT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           'pic', 'PatrickHand-Regular.ttf')    # hand lettering like the strip's (OFL)
+_TITLE_MAX, _TITLE_MIN = 64, 36          # title font sizes, px
 _PAIR_GAP = 8                # between two strips sharing a screen
 
 
@@ -317,13 +355,16 @@ def draw_comic_screen(strip, config):
     if qr is not None:
         img.paste(qr, qr_xy)
 
+    # The date is a big title when there's blank room above the art.
+    titled = _draw_title(draw, _title_text(strip), min(y for _, y, _, _ in boxes))
+
     # How long ago goes on top of the QR code; without one it joins the date on the year rail.
     ago = _years_ago(strip.date, config)
     if qr is not None and ago:
         _draw_ago(draw, ago, qr_xy, qr.size[0])
 
     # Left gutter: the year rail with this strip's date.
-    _timeline(draw, strip.years, strip.date, _date_lines(strip, 0 if qr is not None else ago))
+    _timeline(draw, strip.years, strip.date, _date_lines(strip, 0 if qr is not None else ago, dated=not titled))
 
     return img    # always white paper, even at night: no black edges around the strip
 
