@@ -20,7 +20,7 @@ The page stays white paper with black ink in dark mode too (no black edges).
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 import comic_lettering
-from fetch_comic import LocalCacheSource, Strip, current_strip, date_code, mark_shown
+from fetch_comic import SHORT_PANELS, LocalCacheSource, Strip, current_strip, date_code, mark_shown, panel_count
 from image_assets import _get_font
 
 _W, _H = 800, 480
@@ -56,7 +56,7 @@ def prepare_strip(gray, max_w, max_h):
     return art
 
 
-def strip_layout(size, reserve_right=0):
+def strip_layout(size, reserve_right=0, reserve_top=0):
     """Where a strip of pixel `size` (w, h) lands: (x, y, w, h) on the panel.
 
     The one fit rule: scale uniformly by min(avail_w / w, avail_h / h) so the
@@ -66,11 +66,11 @@ def strip_layout(size, reserve_right=0):
     ones fill the height, and whichever dimension is left over is centred.
     """
     avail_w = _W - _GUT - _MARGIN - 2 - reserve_right
-    avail_h = _H - 2 * _MARGIN - 2
+    avail_h = _H - 2 * _MARGIN - 2 - reserve_top
     scale = min(avail_w / size[0], avail_h / size[1])
     w, h = max(1, round(size[0] * scale)), max(1, round(size[1] * scale))
     left, right = _GUT, _W - _MARGIN - reserve_right
-    return left + (right - left - w) // 2, _MARGIN + (_H - 2 * _MARGIN - h) // 2, w, h
+    return left + (right - left - w) // 2, reserve_top + _MARGIN + (_H - reserve_top - 2 * _MARGIN - h) // 2, w, h
 
 
 # --- QR code to the strip's web page ---------------------------------------------------
@@ -179,25 +179,15 @@ _TEXT_X = 19                 # centre of the tag and its text
 
 
 def _title_text(strip):
-    """The date as the title: the weekday and day, or both days of a shared screen."""
-    first = strip.date
-    if strip.partner is None:
-        text = f'{first:%A}, {first:%B} {first.day}, {first.year}'
-    else:
-        second = strip.partner.date
-        if second.year != first.year:
-            text = f'{first:%B} {first.day}, {first.year} & {second:%B} {second.day}, {second.year}'
-        elif second.month != first.month:
-            text = f'{first:%B} {first.day} & {second:%B} {second.day}, {first.year}'
-        else:
-            text = f'{first:%B} {first.day} & {second.day}, {first.year}'
-    return text.upper()
+    """The date as the title: weekday, month, day and year."""
+    d = strip.date
+    return f'{d:%A}, {d:%B} {d.day}, {d.year}'.upper()
 
 
 def _draw_title(img, text, space):
     """Letter `text` big in the blank `space` px above the art. False when it doesn't fit.
 
-    It uses the largest size that fits; the art is never moved or shrunk for it.
+    It uses the largest size that fits.
     """
     for height in range(_TITLE_MAX, _TITLE_MIN - 1, -2):
         w, h = comic_lettering.width(text, height), comic_lettering.total_height(height)
@@ -289,6 +279,7 @@ def _timeline(draw, years, when, lines):
 
 _AGO_H = 20                  # room for the "years ago" line on top of the QR code
 _TITLE_MAX, _TITLE_MIN = 50, 28          # title capital heights, px
+_TITLE_SPACE = 56                        # room made above a titled strip too tall to leave it
 _PAIR_GAP = 8                # between two strips sharing a screen
 
 
@@ -311,9 +302,12 @@ def pair_layout(sizes, reserve_right=0):
     return boxes
 
 
-def _layout(sizes, reserve_right=0):
+def _layout(sizes, reserve_right=0, titled=False):
     if len(sizes) == 1:
-        return [strip_layout(sizes[0], reserve_right)]
+        box = strip_layout(sizes[0], reserve_right)
+        if titled and box[1] < _TITLE_SPACE:
+            box = strip_layout(sizes[0], reserve_right, _TITLE_SPACE)
+        return [box]
     return pair_layout(sizes, reserve_right)
 
 
@@ -326,7 +320,9 @@ def draw_comic_screen(strip, config):
     parts = [strip] if strip.partner is None else [strip, strip.partner]
     grays = [trim_border(p.image.convert('L')) for p in parts]
     sizes = [g.size for g in grays]
-    boxes = _layout(sizes)
+    # The date is a big title over a single row of 2 or 3 panels, and only there.
+    row = strip.partner is None and strip.panels in SHORT_PANELS
+    boxes = _layout(sizes, titled=row)
     qr = None
     if config.get('comic_qr', False) and (url := strip_url(config, strip)):
         qr = qr_image(url)
@@ -343,15 +339,14 @@ def draw_comic_screen(strip, config):
         elif strip.partner is not None:                            # two stacked strips never shrink for it
             qr = None
         else:                                                      # fills both ways: shrink it for a column
-            boxes = _layout(sizes, reserve_right=qw + 2)
+            boxes = _layout(sizes, reserve_right=qw + 2, titled=row)
             qr_xy = (_W - qw - _MARGIN, _H - qh - _MARGIN)
     for gray, (ax, ay, aw, ah) in zip(grays, boxes):
         img.paste(prepare_strip(gray, aw, ah), (ax, ay))
     if qr is not None:
         img.paste(qr, qr_xy)
 
-    # The date is a big title when there's blank room above the art.
-    titled = _draw_title(img, _title_text(strip), min(y for _, y, _, _ in boxes))
+    titled = row and _draw_title(img, _title_text(strip), boxes[0][1])
 
     # How long ago goes on top of the QR code; without one it joins the date on the year rail.
     ago = _years_ago(strip.date, config)
@@ -424,8 +419,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
     config = {'comic_name': args.comic, 'comic_ordered_only': True, 'comic_pair_short': True}
     if args.date:
-        art = LocalCacheSource(args.comic).load(args.date)
-        strip = None if art is None else Strip(args.date, art, [args.date.year])
+        source = LocalCacheSource(args.comic)
+        art = source.load(args.date)
+        strip = None if art is None else Strip(args.date, art, [args.date.year],
+                                               panels=panel_count(source, args.date))
     else:
         strip = current_strip(config, datetime.now())
     if strip is None:

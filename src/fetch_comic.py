@@ -154,6 +154,7 @@ class Strip(NamedTuple):
     years: list               # publication years in the source (sorted), for the screen's timeline
     cursor: str = 'in_order'  # which saved place this strip belongs to: 'in_order' or 'sunday'
     partner: Optional['Strip'] = None    # a second short strip sharing the screen, shown below
+    panels: int = 0           # stored panels; 0 when unknown (a whole-image strip)
 
 
 def load_prefs(comic, root=None):
@@ -299,6 +300,11 @@ def _partner(config, source, days, i):
     return source.load(days[i + 1])
 
 
+def panel_count(source, when):
+    """The source's panel count for `when`, or 0 when it can't say."""
+    return source.panel_count(when) if hasattr(source, 'panel_count') else 0
+
+
 def current_strip(config, now, source=None, prefs=None, progress=None):
     """The Strip to show now, or None when the source has nothing usable. Saves nothing.
 
@@ -327,7 +333,7 @@ def current_strip(config, now, source=None, prefs=None, progress=None):
         if image is not None:
             second = _partner(config, source, days, i)
             partner = None if second is None else Strip(days[i + 1], second, years, cursor)
-            return Strip(when, image, years, cursor, partner)
+            return Strip(when, image, years, cursor, partner, panel_count(source, when))
     return None
 
 
