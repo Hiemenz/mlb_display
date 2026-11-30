@@ -152,7 +152,7 @@ def test_title_is_drawn_only_in_room_above_the_art(space, fits):
 
 @pytest.mark.parametrize('panels,size,partner,titled', [
     (2, (900, 270), False, True), (3, (900, 270), False, True),
-    (2, (330, 265), False, True),                    # tall for a row: it shrinks to make room
+    (2, (330, 265), False, False),                   # too tall to leave room: no title
     (4, (900, 270), False, False), (5, (900, 270), False, False), (1, (900, 270), False, False),
     (0, (900, 270), False, False), (3, (900, 270), True, False),
 ])
@@ -166,10 +166,21 @@ def test_only_a_single_row_of_two_or_three_gets_the_title(monkeypatch, panels, s
     for qr in (False, True):
         ic.draw_comic_screen(fc.Strip(DAYS[0], art, [1991], partner=second, panels=panels),
                              {'comic_qr': qr, 'comic_qr_host': 'comics.local', 'comic_today': date(2026, 11, 30)})
-    assert len(spaces) == (2 if titled else 0)
     if titled:
-        assert min(spaces) >= ic._TITLE_SPACE
+        assert len(spaces) == 2
         assert rail == [['34 yrs', 'ago'], []]
+    else:
+        assert all('Dec' in ' '.join(lines) for lines in rail)
+
+
+def test_a_tall_row_is_not_shrunk_for_the_title(monkeypatch):
+    sizes = []
+    real = ic.prepare_strip
+    monkeypatch.setattr(ic, 'prepare_strip', lambda g, w, h: sizes.append((w, h)) or real(g, w, h))
+    art = Image.new('L', (330, 265), 0)
+    for panels in (0, 2):
+        ic.draw_comic_screen(fc.Strip(DAYS[0], art, [1991], panels=panels), {})
+    assert sizes[0] == sizes[1]
 
 
 def test_the_playlist_strip_knows_its_panel_count():
