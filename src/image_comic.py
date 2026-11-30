@@ -309,6 +309,8 @@ def draw_comic_screen(strip, config):
             qr_xy, under = (left, _H - qh - _MARGIN), True
         elif right <= _W - _MARGIN - qw - 2:                       # strip leaves a side margin (2x2, Sundays, ...)
             qr_xy = (_W - qw - _MARGIN, _H - qh - _MARGIN)
+        elif strip.partner is not None:                            # two stacked strips never shrink for it
+            qr = None
         else:                                                      # fills both ways: shrink it for a column
             boxes = _layout(sizes, reserve_right=qw + 2)
             qr_xy = (_W - qw - _MARGIN, _H - qh - _MARGIN)

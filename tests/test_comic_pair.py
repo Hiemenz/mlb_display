@@ -102,12 +102,12 @@ def test_years_ago_sits_by_the_qr_code(monkeypatch):
     drawn, rail = [], []
     monkeypatch.setattr(ic, '_draw_ago', lambda draw, ago, xy, size, beside: drawn.append((ago, beside)))
     monkeypatch.setattr(ic, '_timeline', lambda draw, years, when, lines: rail.append(lines))
-    strip = pick(Source([2, 3, 4, 4]))
+    strip = pick(Source([2, 3, 4, 4]), pair=False)
     config = {'comic_today': date(2026, 11, 30), 'comic_qr_host': 'comics.local'}
     ic.draw_comic_screen(strip, dict(config, comic_qr=True))
     ic.draw_comic_screen(strip, dict(config, comic_qr=False))
     assert [ago for ago, _ in drawn] == [34]
-    assert rail == [['Dec', '9–10'], ['Dec', '9–10', '34 yrs', 'ago']]
+    assert rail == [['Dec 9'], ['Dec 9', '34 yrs', 'ago']]
 
 
 @pytest.mark.parametrize('beside', [True, False])
@@ -117,3 +117,18 @@ def test_years_ago_text_stays_clear_of_the_qr_code(beside):
     left, top, right, bottom = ImageOps.invert(img.convert('L')).getbbox()
     assert (left >= 750) if beside else (bottom <= 370)
     assert right <= 800 and top >= 0
+
+
+@pytest.mark.parametrize('size,shown', [((900, 270), False), ((1800, 270), True)])
+def test_stacked_strips_never_shrink_to_make_room_for_the_qr_code(monkeypatch, size, shown):
+    boxes, drawn = [], []
+    real = ic.prepare_strip
+    monkeypatch.setattr(ic, 'prepare_strip', lambda g, w, h: boxes.append((w, h)) or real(g, w, h))
+    monkeypatch.setattr(ic, '_draw_ago', lambda *a: drawn.append(a))
+    art = Image.new('L', size, 0)
+    strip = fc.Strip(DAYS[0], art, [1991], partner=fc.Strip(DAYS[1], art, [1991]))
+    for qr in (False, True):
+        ic.draw_comic_screen(strip, {'comic_qr': qr, 'comic_qr_host': 'comics.local',
+                                     'comic_today': date(2026, 11, 30)})
+    assert boxes[:2] == boxes[2:]
+    assert bool(drawn) is shown
