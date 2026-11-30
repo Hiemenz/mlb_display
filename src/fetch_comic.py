@@ -17,7 +17,7 @@ something else.
 import json
 import os
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from datetime import date, timedelta
 from datetime import date as _Date    # Strip has a field named 'date' that shadows the type
 from typing import NamedTuple, Optional, Protocol
@@ -32,6 +32,7 @@ ORDER_FILE = os.path.join(_REPO_ROOT, 'config', 'comic_panel_order.yaml')
 ORDERED_COMIC = 'peanuts'        # the comic ORDER_FILE describes
 PROGRESS_FILE = 'comic_progress.json'
 MIN_SUNDAY_PANELS = 4            # fewer means one composite image with its panels scrambled inside
+SHORT_PANELS = (2, 3)            # these stitch to a single row, so two of them share a screen
 
 _FILE_RE = re.compile(r'^(\d{4})-(\d{2})-(\d{2})\.(png|jpe?g|gif)$', re.I)
 _DIR_RE = re.compile(r'^(\d{4})-(\d{2})-(\d{2})$')
@@ -150,8 +151,10 @@ class LocalCacheSource:
 class Strip(NamedTuple):
     date: date                # original publication date
     image: Image.Image        # RGB for a colour strip, else grayscale
-    years: list               # publication years in the playlist (sorted), for the screen's timeline
+    years: list               # publication years in the source (sorted), for the screen's timeline
     cursor: str = 'in_order'  # which saved place this strip belongs to: 'in_order' or 'sunday'
+    partner: Optional['Strip'] = None    # a second short strip sharing the screen, shown below
+    panels: int = 0           # stored panels; 0 when unknown (a whole-image strip)
 
 
 def load_prefs(comic, root=None):
@@ -275,8 +278,31 @@ def next_index(days, place, now_ts, dwell_seconds):
         return 0
     i = bisect_left(days, saved)
     if i < len(days) and days[i] == saved and not 0 <= now_ts - place.get('since', 0) < dwell_seconds:
-        i += 1
+        try:    # 'last' is the second strip of a shared screen: carry on after it
+            saved = max(saved, date.fromisoformat(place.get('last')))
+        except (TypeError, ValueError):
+            pass
+        i = bisect_right(days, saved)
     return i % len(days)
+
+
+def is_short(source, when):
+    """True when the strip is a single row of panels, short enough to share a screen."""
+    return hasattr(source, 'panel_count') and source.panel_count(when) in SHORT_PANELS
+
+
+def _partner(config, source, days, i):
+    """The image of the strip after days[i], if the two should share a screen, else None."""
+    if not config.get('comic_pair_short', False) or i + 1 >= len(days):
+        return None
+    if not (is_short(source, days[i]) and is_short(source, days[i + 1])):
+        return None
+    return source.load(days[i + 1])
+
+
+def panel_count(source, when):
+    """The source's panel count for `when`, or 0 when it can't say."""
+    return source.panel_count(when) if hasattr(source, 'panel_count') else 0
 
 
 def current_strip(config, now, source=None, prefs=None, progress=None):
@@ -284,6 +310,7 @@ def current_strip(config, now, source=None, prefs=None, progress=None):
 
     On Sundays (`comic_sunday_strips`, default on) a checked Sunday strip is shown if
     there is one; otherwise the next weekday strip. Unreadable strips are skipped.
+    With `comic_pair_short`, two short strips in a row come back together (`partner`).
     """
     comic = config.get('comic_name', 'peanuts')
     source = source or LocalCacheSource(comic)
@@ -298,12 +325,15 @@ def current_strip(config, now, source=None, prefs=None, progress=None):
         return None
     dwell = max(0, int(config.get('comic_arc_minutes', 25))) * 60
     start = next_index(days, progress.get(cursor), now.timestamp(), dwell)
-    years = sorted({d.year for d in days})
+    years = sorted({d.year for d in source.available()})    # the whole run, not just what plays
     for offset in range(len(days)):
-        when = days[(start + offset) % len(days)]
+        i = (start + offset) % len(days)
+        when = days[i]
         image = source.load(when)
         if image is not None:
-            return Strip(when, image, years, cursor)
+            second = _partner(config, source, days, i)
+            partner = None if second is None else Strip(days[i + 1], second, years, cursor)
+            return Strip(when, image, years, cursor, partner, panel_count(source, when))
     return None
 
 
@@ -317,6 +347,8 @@ def mark_shown(comic, strip, now):
     since = place.get('since') if place.get('date') == day else None
     entry[strip.cursor] = {'date': day,
                            'since': now.timestamp() if since is None else since}
+    if strip.partner is not None:
+        entry[strip.cursor]['last'] = strip.partner.date.isoformat()
     entry['shown'] = day
     data[comic] = entry
     save_off_results(data, PROGRESS_FILE[:-len('.json')])

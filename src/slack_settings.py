@@ -158,6 +158,7 @@ SETTINGS = (
     Setting("comic_idle_blocks", "Idle: comic in 15-min blocks", "int_list", G_REPLAY,
             help="Comma-separated quarter-hours (0-3) of each hour that show the comic, e.g. 1,3."),
     _b("comic_ordered_only", "Comic: only strips with checked panel order", G_REPLAY),
+    _b("comic_pair_short", "Comic: two short strips per screen", G_REPLAY),
     _b("comic_sunday_strips", "Comic: Sunday strips on Sundays", G_REPLAY),
     _i("comic_arc_minutes", "Comic: minutes before the next strip", G_REPLAY, 1, 1440),
     _b("comic_qr", "Comic: QR code to the strip", G_REPLAY),

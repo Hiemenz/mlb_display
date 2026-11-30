@@ -1,30 +1,30 @@
 """Full-panel (800x480, 1-bit) comic strip screen.
 
-The strip is the screen: no title bar, no frame, and a slim left gutter
-that carries everything else (rotated caption, year ticks) so the art
-gets the full height. Its white scan border is trimmed first, then it is scaled
-as large as the panel allows.
+The strip is the screen: no title bar, no frame, and a left gutter that
+carries everything else: a year rail with a tag on the strip's year and its
+date beside the tag (how long ago sits on top of the QR code, or there without one). The art gets the full height. Its white scan border
+is trimmed first, then it is scaled as large as the panel allows.
 
-    ┌─┬────────────────────────────────────────────┐
-    │:│ ┌────────────────────────────────────────┐ │
-    │:│ │                                        │ │
-    │:│ │         the strip, dithered            │ │
-    │:│ │                                        │ │
-    │0│ │                                        │ │
-    │▬│ └────────────────────────────────────────┘ │
-    │-│                                            │
-    │O│   (wide strips are centred vertically)     │
-    └─┴────────────────────────────────────────────┘
+    ┌────┬─────────────────────────────────────────┐
+    │1950┤ ┌─────────────────────────────────────┐ │
+    │    ┃ │                                     │ │
+    │1970┫ │           the strip, dithered       │ │
+    │▐91▌▶ │                                     │ │
+    │Jul5│ └─────────────────────────────────────┘ │
+    │    │                                 35 yrs  │
+    │2000┤     (wide strips are centred vertically)│
+    └────┴─────────────────────────────────────────┘
 
 The page stays white paper with black ink in dark mode too (no black edges).
 """
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from fetch_comic import LocalCacheSource, Strip, current_strip, date_code, mark_shown
+import comic_lettering
+from fetch_comic import LocalCacheSource, Strip, current_strip, date_code, mark_shown, panel_count
 from image_assets import _get_font
 
 _W, _H = 800, 480
-_GUT = 18                    # left gutter: rotated caption + year timeline
+_GUT = 46                    # left gutter: the year rail and the strip's date
 _MARGIN = 2                  # gap above/beside the frame
 _TRIM_BELOW = 240            # pixels lighter than this are scan-border white
 _MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -61,8 +61,8 @@ def strip_layout(size, reserve_right=0):
 
     The one fit rule: scale uniformly by min(avail_w / w, avail_h / h) so the
     strip is as large as the panel allows without distortion. The available box
-    is everything right of the slim left gutter (which holds the caption and
-    year timeline), inside a hairline frame. Wide strips fill the width, tall
+    is everything right of the left gutter (which holds the year rail),
+    inside a hairline frame. Wide strips fill the width, tall
     ones fill the height, and whichever dimension is left over is centred.
     """
     avail_w = _W - _GUT - _MARGIN - 2 - reserve_right
@@ -166,10 +166,6 @@ def qr_image(url, logo=True):
     return img
 
 
-def _date_text(d):
-    return f'{_MONTHS[d.month - 1]} {d.day}, {d.year}'
-
-
 def _years_ago(published, config):
     """Whole years between the strip and the reference date (config['comic_today'] or today)."""
     from datetime import date as _date
@@ -177,45 +173,148 @@ def _years_ago(published, config):
     return max(0, ref.year - published.year - ((ref.month, ref.day) < (published.month, published.day)))
 
 
-def _vtext(img, text, font, x, y_bottom, h=14):
-    """Draw `text` rotated to read bottom-to-top, its bottom end at y_bottom. Returns its length."""
-    w = int(font.getlength(text)) + 2
-    tile = Image.new('1', (w, h), 1)
-    ImageDraw.Draw(tile).text((1, 0), text, font=font, fill=0)
-    tile = tile.rotate(90, expand=True)
-    img.paste(tile, (x, y_bottom - tile.size[1]))
-    return tile.size[1]
+_TAG_HALF = 11               # half the height of the black year tag
+_LINE_H = 16                 # between the lines of text beside the tag
+_TEXT_X = 19                 # centre of the tag and its text
 
 
-def _timeline(draw, years, current, cx, y0, y1):
-    """Year timeline down the gutter, oldest at the top.
-
-    A hairline spine at x=cx, a short tick to its right per available year (longer at
-    decades, which also get a tiny two-digit label on the left), and a filled triangle
-    pointing at the spine from the right for the current year.
-    """
-    if y1 - y0 < 20:
-        return
-    lo, hi = min(years), max(years)
-    y0, y1 = y0 + 4, y1 - 4          # room for the marker at either end
-
-    def ypos(yr):
-        return (y0 + y1) // 2 if hi == lo else y0 + round((yr - lo) * (y1 - y0) / (hi - lo))
-
-    draw.line([cx, ypos(lo) - 2, cx, ypos(hi) + 2], fill=0, width=1)
-    font = _get_font(8)
-    last_label = -99
-    for yr in years:
-        y = ypos(yr)
-        if yr % 10 == 0:
-            draw.line([cx + 1, y, cx + 3, y], fill=0, width=1)
-            if y - last_label >= 10:
-                draw.text((cx - 2, y), f'{yr % 100:02d}', font=font, fill=0, anchor='rm')
-                last_label = y
+def _title_text(strip):
+    """The date as the title: the weekday and day, or both days of a shared screen."""
+    first = strip.date
+    if strip.partner is None:
+        text = f'{first:%A}, {first:%B} {first.day}, {first.year}'
+    else:
+        second = strip.partner.date
+        if second.year != first.year:
+            text = f'{first:%B} {first.day}, {first.year} & {second:%B} {second.day}, {second.year}'
+        elif second.month != first.month:
+            text = f'{first:%B} {first.day} & {second:%B} {second.day}, {first.year}'
         else:
-            draw.line([cx + 1, y, cx + 1, y], fill=0, width=1)
-    cy = ypos(current)
-    draw.polygon([(cx + 1, cy), (cx + 4, cy - 3), (cx + 4, cy + 3)], fill=0)
+            text = f'{first:%B} {first.day} & {second.day}, {first.year}'
+    return text.upper()
+
+
+def _draw_title(img, text, space):
+    """Letter `text` big in the blank `space` px above the art. False when it doesn't fit.
+
+    It uses the largest size that fits; the art is never moved or shrunk for it.
+    """
+    for height in range(_TITLE_MAX, _TITLE_MIN - 1, -2):
+        w, h = comic_lettering.width(text, height), comic_lettering.total_height(height)
+        if w <= _W - _GUT - 2 * _MARGIN and h <= space - 4:
+            img.paste(comic_lettering.render(text, height), ((_GUT + _W - w) // 2, (space - h) // 2))
+            return True
+    return False
+
+
+def _ago_text(ago):
+    return f'{ago} yr ago' if ago == 1 else f'{ago} yrs ago'
+
+
+def _draw_ago(draw, ago, qr_xy, qr_width):
+    """How long ago, centred on top of the QR code."""
+    x, y = qr_xy
+    draw.fontmode = '1'
+    draw.text((x + qr_width // 2, y - 2), _ago_text(ago), font=_get_font(15), fill=0, anchor='mb')
+
+
+def _date_lines(strip, ago, dated=True):
+    """The short lines under the year tag: the day(s), then how long ago unless `ago` is 0.
+
+    The tag names the first strip's year, so a year is only written here when a
+    shared screen's second strip is from another one.
+    """
+    first = strip.date
+    day = f'{_MONTHS[first.month - 1]} {first.day}'
+    lines = [day]
+    if strip.partner is not None:
+        second = strip.partner.date
+        if (second.year, second.month) == (first.year, first.month):
+            lines = [_MONTHS[first.month - 1], f'{first.day}–{second.day}']
+        else:
+            lines = [day, f'{_MONTHS[second.month - 1]} {second.day}']
+            if second.year != first.year:
+                lines.append(str(second.year))
+    if not dated:
+        lines = []
+    if ago:
+        lines += [_ago_text(ago).rsplit(' ', 1)[0], 'ago']
+    return lines
+
+
+def _timeline(draw, years, when, lines):
+    """Year rail down the left gutter, oldest at the top, with the strip's date on it.
+
+    It spans the first to the last year in `years` and is thick down to `when`.
+    A black tag names the year there; `lines` sit under it, or above it when
+    there is no room below. Year labels the tag or its text would cover are left out.
+    """
+    cx, top, bottom = _GUT - 8, 12, _H - 12
+    lo, hi = min(years), max(years)
+    span = max(1, hi - lo)
+
+    def ypos(year):
+        return top + round(max(0, min(1, (year - lo) / span)) * (bottom - top))
+
+    cy = ypos(when.year + (when.timetuple().tm_yday - 1) / 366)
+    tag_y = max(_TAG_HALF + 1, min(_H - _TAG_HALF - 2, cy))
+    height = len(lines) * _LINE_H
+    text_top = tag_y + _TAG_HALF + 4
+    if text_top + height > _H - 2:
+        text_top = tag_y - _TAG_HALF - 4 - height
+    covered = (min(text_top, tag_y - _TAG_HALF) - 7, max(text_top + height, tag_y + _TAG_HALF) + 7)
+
+    draw.fontmode = '1'
+    draw.line([cx, top, cx, bottom], fill=0, width=1)
+    draw.rectangle([cx - 1, top, cx + 1, cy], fill=0)
+    small = _get_font(12)
+    placed = []
+    # the two ends first, so they win over a decade right next to them
+    for year in [lo, hi] + [y for y in range(lo + 1, hi) if y % 10 == 0]:
+        y = ypos(year)
+        if any(abs(y - other) < 16 for other in placed):
+            continue
+        placed.append(y)
+        if not covered[0] <= y <= covered[1]:
+            draw.line([cx - 4, y, cx, y], fill=0, width=1)
+            draw.text((cx - 7, y), str(year), font=small, fill=0, anchor='rm')
+
+    draw.rounded_rectangle([2, tag_y - _TAG_HALF, 36, tag_y + _TAG_HALF], radius=3, fill=0)
+    draw.text((_TEXT_X, tag_y), str(when.year), font=_get_font(13), fill=1, anchor='mm')
+    draw.polygon([(36, tag_y - 6), (cx + 5, tag_y), (36, tag_y + 6)], fill=0)
+    font = _get_font(12)
+    for i, line in enumerate(lines):
+        draw.text((_TEXT_X, text_top + i * _LINE_H + _LINE_H // 2), line, font=font, fill=0, anchor='mm')
+
+
+_AGO_H = 20                  # room for the "years ago" line on top of the QR code
+_TITLE_MAX, _TITLE_MIN = 50, 28          # title capital heights, px
+_PAIR_GAP = 8                # between two strips sharing a screen
+
+
+def pair_layout(sizes, reserve_right=0):
+    """Where two stacked strips of pixel `sizes` land: [(x, y, w, h), ...], top first.
+
+    Each is scaled to fit the width and half the height; the pair is centred.
+    """
+    left, right = _GUT, _W - _MARGIN - reserve_right
+    avail_h = (_H - 2 * _MARGIN - _PAIR_GAP) // 2
+    fitted = []
+    for w, h in sizes:
+        scale = min((right - left - 2) / w, avail_h / h)
+        fitted.append((max(1, round(w * scale)), max(1, round(h * scale))))
+    y = (_H - sum(h for _, h in fitted) - _PAIR_GAP) // 2
+    boxes = []
+    for w, h in fitted:
+        boxes.append((left + (right - left - w) // 2, y, w, h))
+        y += h + _PAIR_GAP
+    return boxes
+
+
+def _layout(sizes, reserve_right=0):
+    if len(sizes) == 1:
+        return [strip_layout(sizes[0], reserve_right)]
+    return pair_layout(sizes, reserve_right)
 
 
 def draw_comic_screen(strip, config):
@@ -223,37 +322,45 @@ def draw_comic_screen(strip, config):
     img = Image.new('1', (_W, _H), 1)
     draw = ImageDraw.Draw(img)
 
-    # Strip: border trimmed, then as big as the area right of the gutter allows.
-    gray = trim_border(strip.image.convert('L'))
-    ax, ay, aw, ah = strip_layout(gray.size)
+    # Strip(s): border trimmed, then as big as the area right of the gutter allows.
+    parts = [strip] if strip.partner is None else [strip, strip.partner]
+    grays = [trim_border(p.image.convert('L')) for p in parts]
+    sizes = [g.size for g in grays]
+    boxes = _layout(sizes)
     qr = None
     if config.get('comic_qr', False) and (url := strip_url(config, strip)):
         qr = qr_image(url)
     qr_xy = None
     if qr is not None:
         qw, qh = qr.size
-        if ay + ah <= _H - qh - _MARGIN - 2:                       # wide strip: free band underneath
-            qr_xy = (ax, _H - qh - _MARGIN)
-        elif ax + aw <= _W - _MARGIN - qw - 2:                     # strip leaves a side margin (2x2, Sundays, ...)
+        left = min(x for x, _, _, _ in boxes)
+        right = max(x + w for x, _, w, _ in boxes)
+        bottom = max(y + h for _, y, _, h in boxes)
+        if bottom <= _H - qh - _AGO_H - _MARGIN - 2:              # wide strip: free band underneath
+            qr_xy = (left, _H - qh - _MARGIN)
+        elif right <= _W - _MARGIN - qw - 2:                       # strip leaves a side margin (2x2, Sundays, ...)
             qr_xy = (_W - qw - _MARGIN, _H - qh - _MARGIN)
+        elif strip.partner is not None:                            # two stacked strips never shrink for it
+            qr = None
         else:                                                      # fills both ways: shrink it for a column
-            ax, ay, aw, ah = strip_layout(gray.size, reserve_right=qw + 2)
+            boxes = _layout(sizes, reserve_right=qw + 2)
             qr_xy = (_W - qw - _MARGIN, _H - qh - _MARGIN)
-    art = prepare_strip(gray, aw, ah)
-    img.paste(art, (ax, ay))
+    for gray, (ax, ay, aw, ah) in zip(grays, boxes):
+        img.paste(prepare_strip(gray, aw, ah), (ax, ay))
     if qr is not None:
         img.paste(qr, qr_xy)
 
-    # Left gutter, bottom to top: caption, then year ticks.
-    small = _get_font(12)
-    gx = 2
-    low = _H - 6
-    caption = _date_text(strip.date)
+    # The date is a big title wherever there's blank room above the art, but never on a 2x2 grid.
+    grid = strip.partner is None and strip.panels == 4
+    titled = not grid and _draw_title(img, _title_text(strip), min(y for _, y, _, _ in boxes))
+
+    # How long ago goes on top of the QR code; without one it joins the date on the year rail.
     ago = _years_ago(strip.date, config)
-    if ago:
-        caption += f' · {ago} yr ago' if ago == 1 else f' · {ago} yrs ago'
-    low -= _vtext(img, caption, small, gx, low) + 8
-    _timeline(draw, strip.years, strip.date.year, _GUT - 6, 6, low)
+    if qr is not None and ago:
+        _draw_ago(draw, ago, qr_xy, qr.size[0])
+
+    # Left gutter: the year rail with this strip's date.
+    _timeline(draw, strip.years, strip.date, _date_lines(strip, 0 if qr is not None else ago, dated=not titled))
 
     return img    # always white paper, even at night: no black edges around the strip
 
@@ -286,7 +393,8 @@ def comic_idle_image(config, now, source=None, replay_running=None, load=None, a
     strip = current_strip(config, now, source)
     if strip is None:
         return None
-    print(f'Idle: showing comic strip from {strip.date}')
+    also = '' if strip.partner is None else f' and {strip.partner.date}'
+    print(f'Idle: showing comic strip from {strip.date}{also}')
     image = draw_comic_screen(strip, dict(config, comic_today=now.date()))
     image.info['comic'] = (config.get('comic_name', 'peanuts'), strip, now)
     return image
@@ -315,10 +423,12 @@ def main(argv=None):
     ap.add_argument('--date', type=date.fromisoformat, help='YYYY-MM-DD')
     ap.add_argument('--comic', default='peanuts')
     args = ap.parse_args(argv)
-    config = {'comic_name': args.comic, 'comic_ordered_only': True}
+    config = {'comic_name': args.comic, 'comic_ordered_only': True, 'comic_pair_short': True}
     if args.date:
-        art = LocalCacheSource(args.comic).load(args.date)
-        strip = None if art is None else Strip(args.date, art, [args.date.year])
+        source = LocalCacheSource(args.comic)
+        art = source.load(args.date)
+        strip = None if art is None else Strip(args.date, art, [args.date.year],
+                                               panels=panel_count(source, args.date))
     else:
         strip = current_strip(config, datetime.now())
     if strip is None:
