@@ -1,8 +1,8 @@
 """Full-panel (800x480, 1-bit) comic strip screen.
 
 The strip is the screen: no title bar, no frame, and a left gutter that
-carries everything else: a year rail with a tag on the strip's year, and its
-date and age beside the tag. The art gets the full height. Its white scan border
+carries everything else: a year rail with a tag on the strip's year and its
+date beside the tag (how long ago sits by the QR code, or there without one). The art gets the full height. Its white scan border
 is trimmed first, then it is scaled as large as the panel allows.
 
     ┌────┬─────────────────────────────────────────┐
@@ -11,7 +11,7 @@ is trimmed first, then it is scaled as large as the panel allows.
     │1970┫ │           the strip, dithered       │ │
     │▐91▌▶ │                                     │ │
     │Jul5│ └─────────────────────────────────────┘ │
-    │ ago│                                         │
+    │    │                                 35 yrs  │
     │2000┤     (wide strips are centred vertically)│
     └────┴─────────────────────────────────────────┘
 
@@ -177,8 +177,22 @@ _LINE_H = 16                 # between the lines of text beside the tag
 _TEXT_X = 19                 # centre of the tag and its text
 
 
+def _ago_text(ago):
+    return f'{ago} yr ago' if ago == 1 else f'{ago} yrs ago'
+
+
+def _draw_ago(draw, ago, qr_xy, qr_size, beside):
+    """How long ago, next to the QR code: to its right when it sits under the art, else above it."""
+    (x, y), (w, h) = qr_xy, qr_size
+    draw.fontmode = '1'
+    if beside:
+        draw.text((x + w + 6, y + h // 2), _ago_text(ago), font=_get_font(15), fill=0, anchor='lm')
+    else:
+        draw.text((x + w // 2, y - 2), _ago_text(ago), font=_get_font(15), fill=0, anchor='mb')
+
+
 def _date_lines(strip, ago):
-    """The short lines under the year tag: the day(s), then how long ago.
+    """The short lines under the year tag: the day(s), then how long ago unless `ago` is 0.
 
     The tag names the first strip's year, so a year is only written here when a
     shared screen's second strip is from another one.
@@ -195,7 +209,7 @@ def _date_lines(strip, ago):
             if second.year != first.year:
                 lines.append(str(second.year))
     if ago:
-        lines += [f'{ago} yr' if ago == 1 else f'{ago} yrs', 'ago']
+        lines += [_ago_text(ago).rsplit(' ', 1)[0], 'ago']
     return lines
 
 
@@ -239,7 +253,7 @@ def _timeline(draw, years, when, lines):
     draw.rounded_rectangle([2, tag_y - _TAG_HALF, 36, tag_y + _TAG_HALF], radius=3, fill=0)
     draw.text((_TEXT_X, tag_y), str(when.year), font=_get_font(13), fill=1, anchor='mm')
     draw.polygon([(36, tag_y - 6), (cx + 5, tag_y), (36, tag_y + 6)], fill=0)
-    font = _get_font(13)
+    font = _get_font(12)
     for i, line in enumerate(lines):
         draw.text((_TEXT_X, text_top + i * _LINE_H + _LINE_H // 2), line, font=font, fill=0, anchor='mm')
 
@@ -285,14 +299,14 @@ def draw_comic_screen(strip, config):
     qr = None
     if config.get('comic_qr', False) and (url := strip_url(config, strip)):
         qr = qr_image(url)
-    qr_xy = None
+    qr_xy, under = None, False
     if qr is not None:
         qw, qh = qr.size
         left = min(x for x, _, _, _ in boxes)
         right = max(x + w for x, _, w, _ in boxes)
         bottom = max(y + h for _, y, _, h in boxes)
         if bottom <= _H - qh - _MARGIN - 2:                        # wide strip: free band underneath
-            qr_xy = (left, _H - qh - _MARGIN)
+            qr_xy, under = (left, _H - qh - _MARGIN), True
         elif right <= _W - _MARGIN - qw - 2:                       # strip leaves a side margin (2x2, Sundays, ...)
             qr_xy = (_W - qw - _MARGIN, _H - qh - _MARGIN)
         else:                                                      # fills both ways: shrink it for a column
@@ -303,8 +317,13 @@ def draw_comic_screen(strip, config):
     if qr is not None:
         img.paste(qr, qr_xy)
 
+    # How long ago goes by the QR code; without one it joins the date on the year rail.
+    ago = _years_ago(strip.date, config)
+    if qr is not None and ago:
+        _draw_ago(draw, ago, qr_xy, qr.size, under)
+
     # Left gutter: the year rail with this strip's date.
-    _timeline(draw, strip.years, strip.date, _date_lines(strip, _years_ago(strip.date, config)))
+    _timeline(draw, strip.years, strip.date, _date_lines(strip, 0 if qr is not None else ago))
 
     return img    # always white paper, even at night: no black edges around the strip
 
