@@ -20,7 +20,7 @@ The page stays white paper with black ink in dark mode too (no black edges).
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 import comic_lettering
-from fetch_comic import SHORT_PANELS, LocalCacheSource, Strip, current_strip, date_code, mark_shown, panel_count
+from fetch_comic import LocalCacheSource, Strip, current_strip, date_code, mark_shown, panel_count
 from image_assets import _get_font
 
 _W, _H = 800, 480
@@ -179,9 +179,19 @@ _TEXT_X = 19                 # centre of the tag and its text
 
 
 def _title_text(strip):
-    """The date as the title: weekday, month, day and year."""
-    d = strip.date
-    return f'{d:%A}, {d:%B} {d.day}, {d.year}'.upper()
+    """The date as the title: the weekday and day, or both days of a shared screen."""
+    first = strip.date
+    if strip.partner is None:
+        text = f'{first:%A}, {first:%B} {first.day}, {first.year}'
+    else:
+        second = strip.partner.date
+        if second.year != first.year:
+            text = f'{first:%B} {first.day}, {first.year} & {second:%B} {second.day}, {second.year}'
+        elif second.month != first.month:
+            text = f'{first:%B} {first.day} & {second:%B} {second.day}, {first.year}'
+        else:
+            text = f'{first:%B} {first.day} & {second.day}, {first.year}'
+    return text.upper()
 
 
 def _draw_title(img, text, space):
@@ -340,9 +350,9 @@ def draw_comic_screen(strip, config):
     if qr is not None:
         img.paste(qr, qr_xy)
 
-    # The date is a big title over a single row of 2 or 3 panels, and only there.
-    row = strip.partner is None and strip.panels in SHORT_PANELS
-    titled = row and _draw_title(img, _title_text(strip), boxes[0][1])
+    # The date is a big title wherever there's blank room above the art, but never on a 2x2 grid.
+    grid = strip.partner is None and strip.panels == 4
+    titled = not grid and _draw_title(img, _title_text(strip), min(y for _, y, _, _ in boxes))
 
     # How long ago goes on top of the QR code; without one it joins the date on the year rail.
     ago = _years_ago(strip.date, config)

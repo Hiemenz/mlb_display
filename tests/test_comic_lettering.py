@@ -14,6 +14,8 @@ def test_every_title_the_collection_can_need_has_its_characters():
     day, used = date(1950, 1, 1), set()
     while day <= date(2000, 12, 31):
         used |= set(ic._title_text(fc.Strip(day, blank, [])))
+        later = day + timedelta(days=40)             # another month, sometimes another year
+        used |= set(ic._title_text(fc.Strip(day, blank, [], partner=fc.Strip(later, blank, []))))
         day += timedelta(days=1)
     assert used - {' '} <= set(cl.GLYPHS)
 

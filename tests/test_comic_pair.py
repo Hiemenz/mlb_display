@@ -133,9 +133,17 @@ def test_stacked_strips_never_shrink_to_make_room_for_the_qr_code(monkeypatch, s
     assert bool(drawn) is shown
 
 
-def test_title_names_the_weekday_and_date():
-    strip = fc.Strip(date(1992, 5, 20), Image.new('L', (10, 10)), [1992])
-    assert ic._title_text(strip) == 'WEDNESDAY, MAY 20, 1992'
+def test_title_names_the_day_or_both_days():
+    image = Image.new('L', (10, 10))
+
+    def title(a, b=None):
+        partner = None if b is None else fc.Strip(b, image, [b.year])
+        return ic._title_text(fc.Strip(a, image, [a.year], partner=partner))
+
+    assert title(date(1992, 5, 20)) == 'WEDNESDAY, MAY 20, 1992'
+    assert title(DAYS[0], DAYS[1]) == 'DECEMBER 9 & 10, 1991'
+    assert title(date(1991, 7, 31), date(1991, 8, 1)) == 'JULY 31 & AUGUST 1, 1991'
+    assert title(date(1991, 12, 31), date(1992, 1, 1)) == 'DECEMBER 31, 1991 & JANUARY 1, 1992'
 
 
 @pytest.mark.parametrize('space,fits', [(130, True), (56, True), (30, False), (2, False)])
@@ -152,35 +160,22 @@ def test_title_is_drawn_only_in_room_above_the_art(space, fits):
 
 @pytest.mark.parametrize('panels,size,partner,titled', [
     (2, (900, 270), False, True), (3, (900, 270), False, True),
-    (2, (330, 265), False, False),                   # too tall to leave room: no title
-    (4, (900, 270), False, False), (5, (900, 270), False, False), (1, (900, 270), False, False),
-    (0, (900, 270), False, False), (3, (900, 270), True, False),
+    (5, (900, 270), False, True), (1, (900, 270), False, True), (0, (900, 270), False, True),
+    (3, (900, 180), True, True),                     # two stacked strips that leave room
+    (3, (900, 270), True, False),                    # two stacked strips that fill the screen
+    (2, (330, 265), False, False),                   # too tall to leave room
+    (4, (900, 270), False, False),                   # a 2x2 grid never has one
 ])
-def test_only_a_single_row_of_two_or_three_gets_the_title(monkeypatch, panels, size, partner, titled):
-    rail, spaces = [], []
-    real = ic._draw_title
-    monkeypatch.setattr(ic, '_draw_title', lambda img, text, space: spaces.append(space) or real(img, text, space))
+def test_the_title_shows_only_where_there_is_room(monkeypatch, panels, size, partner, titled):
+    rail = []
     monkeypatch.setattr(ic, '_timeline', lambda draw, years, when, lines: rail.append(lines))
     art = Image.new('L', size, 0)
     second = fc.Strip(DAYS[1], art, [1991], panels=3) if partner else None
     for qr in (False, True):
         ic.draw_comic_screen(fc.Strip(DAYS[0], art, [1991], partner=second, panels=panels),
                              {'comic_qr': qr, 'comic_qr_host': 'comics.local', 'comic_today': date(2026, 11, 30)})
-    if titled:
-        assert len(spaces) == 2
-        assert rail == [['34 yrs', 'ago'], []]
-    else:
-        assert all('Dec' in ' '.join(lines) for lines in rail)
-
-
-def test_a_tall_row_is_not_shrunk_for_the_title(monkeypatch):
-    sizes = []
-    real = ic.prepare_strip
-    monkeypatch.setattr(ic, 'prepare_strip', lambda g, w, h: sizes.append((w, h)) or real(g, w, h))
-    art = Image.new('L', (330, 265), 0)
-    for panels in (0, 2):
-        ic.draw_comic_screen(fc.Strip(DAYS[0], art, [1991], panels=panels), {})
-    assert sizes[0] == sizes[1]
+    # the date is on the rail exactly when there's no title ('years ago' is there when there's no QR code)
+    assert [any(line.startswith('Dec') for line in lines) for lines in rail] == [not titled] * 2
 
 
 def test_the_playlist_strip_knows_its_panel_count():
