@@ -17,10 +17,9 @@ is trimmed first, then it is scaled as large as the panel allows.
 
 The page stays white paper with black ink in dark mode too (no black edges).
 """
-import os
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
-
+import comic_lettering
 from fetch_comic import LocalCacheSource, Strip, current_strip, date_code, mark_shown
 from image_assets import _get_font
 
@@ -195,17 +194,15 @@ def _title_text(strip):
     return text.upper()
 
 
-def _draw_title(draw, text, space):
-    """Write `text` big in the blank `space` px above the art. False when it doesn't fit.
+def _draw_title(img, text, space):
+    """Letter `text` big in the blank `space` px above the art. False when it doesn't fit.
 
     It uses the largest size that fits; the art is never moved or shrunk for it.
     """
-    for size in range(_TITLE_MAX, _TITLE_MIN - 1, -2):
-        font = ImageFont.truetype(_TITLE_FONT, size)
-        left, top, right, bottom = font.getbbox(text)
-        if right - left <= _W - _GUT - 2 * _MARGIN - 8 and bottom - top <= space - 12:
-            draw.fontmode = '1'
-            draw.text(((_GUT + _W - right - left) // 2, (space - top - bottom) // 2), text, font=font, fill=0)
+    for height in range(_TITLE_MAX, _TITLE_MIN - 1, -2):
+        w, h = comic_lettering.width(text, height), comic_lettering.total_height(height)
+        if w <= _W - _GUT - 2 * _MARGIN and h <= space - 4:
+            img.paste(comic_lettering.render(text, height), ((_GUT + _W - w) // 2, (space - h) // 2))
             return True
     return False
 
@@ -291,9 +288,7 @@ def _timeline(draw, years, when, lines):
 
 
 _AGO_H = 20                  # room for the "years ago" line on top of the QR code
-_TITLE_FONT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           'pic', 'PatrickHand-Regular.ttf')    # hand lettering like the strip's (OFL)
-_TITLE_MAX, _TITLE_MIN = 64, 36          # title font sizes, px
+_TITLE_MAX, _TITLE_MIN = 50, 28          # title capital heights, px
 _PAIR_GAP = 8                # between two strips sharing a screen
 
 
@@ -356,7 +351,7 @@ def draw_comic_screen(strip, config):
         img.paste(qr, qr_xy)
 
     # The date is a big title when there's blank room above the art.
-    titled = _draw_title(draw, _title_text(strip), min(y for _, y, _, _ in boxes))
+    titled = _draw_title(img, _title_text(strip), min(y for _, y, _, _ in boxes))
 
     # How long ago goes on top of the QR code; without one it joins the date on the year rail.
     ago = _years_ago(strip.date, config)

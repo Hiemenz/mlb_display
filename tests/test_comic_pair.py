@@ -102,7 +102,7 @@ def test_years_ago_sits_by_the_qr_code(monkeypatch):
     drawn, rail = [], []
     monkeypatch.setattr(ic, '_draw_ago', lambda draw, ago, xy, width: drawn.append(ago))
     monkeypatch.setattr(ic, '_timeline', lambda draw, years, when, lines: rail.append(lines))
-    monkeypatch.setattr(ic, '_draw_title', lambda draw, text, space: False)
+    monkeypatch.setattr(ic, '_draw_title', lambda img, text, space: False)
     strip = pick(Source([2, 3, 4, 4]), pair=False)
     config = {'comic_today': date(2026, 11, 30), 'comic_qr_host': 'comics.local'}
     ic.draw_comic_screen(strip, dict(config, comic_qr=True))
@@ -146,10 +146,10 @@ def test_title_names_the_day_or_both_days():
     assert title(date(1991, 12, 31), date(1992, 1, 1)) == 'DECEMBER 31, 1991 & JANUARY 1, 1992'
 
 
-@pytest.mark.parametrize('space,fits', [(130, True), (60, True), (30, False), (2, False)])
+@pytest.mark.parametrize('space,fits', [(130, True), (56, True), (30, False), (2, False)])
 def test_title_is_drawn_only_in_room_above_the_art(space, fits):
     img = Image.new('1', (800, 480), 1)
-    assert ic._draw_title(ImageDraw.Draw(img), 'WEDNESDAY, SEPTEMBER 30, 1992', space) is fits
+    assert ic._draw_title(img, 'WEDNESDAY, SEPTEMBER 30, 1992', space) is fits
     box = ImageOps.invert(img.convert('L')).getbbox()
     if not fits:
         assert box is None
