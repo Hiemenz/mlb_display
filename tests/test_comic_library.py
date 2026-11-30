@@ -179,7 +179,7 @@ def test_nothing_is_skipped_however_long_between_showings(library):
             when += timedelta(days=1)
     assert seen == ARC_A + ARC_B
     assert _now_showing(when).date == ARC_A[0]                     # wraps round
-    assert strip.years == [1965, 1975]
+    assert strip.years == sorted({d.year for d in fc.LocalCacheSource('peanuts').available()})
 
 
 def test_a_place_saved_while_stories_played_is_ignored(library):

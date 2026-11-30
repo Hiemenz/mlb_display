@@ -151,7 +151,7 @@ class LocalCacheSource:
 class Strip(NamedTuple):
     date: date                # original publication date
     image: Image.Image        # RGB for a colour strip, else grayscale
-    years: list               # publication years in the playlist (sorted), for the screen's timeline
+    years: list               # publication years in the source (sorted), for the screen's timeline
     cursor: str = 'in_order'  # which saved place this strip belongs to: 'in_order' or 'sunday'
     partner: Optional['Strip'] = None    # a second short strip sharing the screen, shown below
 
@@ -319,7 +319,7 @@ def current_strip(config, now, source=None, prefs=None, progress=None):
         return None
     dwell = max(0, int(config.get('comic_arc_minutes', 25))) * 60
     start = next_index(days, progress.get(cursor), now.timestamp(), dwell)
-    years = sorted({d.year for d in days})
+    years = sorted({d.year for d in source.available()})    # the whole run, not just what plays
     for offset in range(len(days)):
         i = (start + offset) % len(days)
         when = days[i]

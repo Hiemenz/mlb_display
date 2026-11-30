@@ -1,20 +1,19 @@
 """Full-panel (800x480, 1-bit) comic strip screen.
 
-The strip is the screen: no title bar, no frame, and a slim left gutter
-that carries everything else (rotated caption, year ticks) so the art
-gets the full height. Its white scan border is trimmed first, then it is scaled
-as large as the panel allows.
+The strip is the screen: no title bar, no frame, and a left gutter that
+carries everything else: a year rail with a tag on the strip's year, and its
+date and age beside the tag. The art gets the full height. Its white scan border
+is trimmed first, then it is scaled as large as the panel allows.
 
-    ┌─┬────────────────────────────────────────────┐
-    │:│ ┌────────────────────────────────────────┐ │
-    │:│ │                                        │ │
-    │:│ │         the strip, dithered            │ │
-    │:│ │                                        │ │
-    │0│ │                                        │ │
-    │▬│ └────────────────────────────────────────┘ │
-    │-│                                            │
-    │O│   (wide strips are centred vertically)     │
-    └─┴────────────────────────────────────────────┘
+    ┌────┬─────────────────────────────────────────┐
+    │1950┤ ┌─────────────────────────────────────┐ │
+    │    ┃ │                                     │ │
+    │1970┫ │           the strip, dithered       │ │
+    │▐91▌▶ │                                     │ │
+    │Jul5│ └─────────────────────────────────────┘ │
+    │ ago│                                         │
+    │2000┤     (wide strips are centred vertically)│
+    └────┴─────────────────────────────────────────┘
 
 The page stays white paper with black ink in dark mode too (no black edges).
 """
@@ -24,7 +23,7 @@ from fetch_comic import LocalCacheSource, Strip, current_strip, date_code, mark_
 from image_assets import _get_font
 
 _W, _H = 800, 480
-_GUT = 18                    # left gutter: rotated caption + year timeline
+_GUT = 46                    # left gutter: the year rail and the strip's date
 _MARGIN = 2                  # gap above/beside the frame
 _TRIM_BELOW = 240            # pixels lighter than this are scan-border white
 _MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -61,8 +60,8 @@ def strip_layout(size, reserve_right=0):
 
     The one fit rule: scale uniformly by min(avail_w / w, avail_h / h) so the
     strip is as large as the panel allows without distortion. The available box
-    is everything right of the slim left gutter (which holds the caption and
-    year timeline), inside a hairline frame. Wide strips fill the width, tall
+    is everything right of the left gutter (which holds the year rail),
+    inside a hairline frame. Wide strips fill the width, tall
     ones fill the height, and whichever dimension is left over is centred.
     """
     avail_w = _W - _GUT - _MARGIN - 2 - reserve_right
@@ -166,10 +165,6 @@ def qr_image(url, logo=True):
     return img
 
 
-def _date_text(d):
-    return f'{_MONTHS[d.month - 1]} {d.day}, {d.year}'
-
-
 def _years_ago(published, config):
     """Whole years between the strip and the reference date (config['comic_today'] or today)."""
     from datetime import date as _date
@@ -177,45 +172,76 @@ def _years_ago(published, config):
     return max(0, ref.year - published.year - ((ref.month, ref.day) < (published.month, published.day)))
 
 
-def _vtext(img, text, font, x, y_bottom, h=14):
-    """Draw `text` rotated to read bottom-to-top, its bottom end at y_bottom. Returns its length."""
-    w = int(font.getlength(text)) + 2
-    tile = Image.new('1', (w, h), 1)
-    ImageDraw.Draw(tile).text((1, 0), text, font=font, fill=0)
-    tile = tile.rotate(90, expand=True)
-    img.paste(tile, (x, y_bottom - tile.size[1]))
-    return tile.size[1]
+_TAG_HALF = 11               # half the height of the black year tag
+_LINE_H = 16                 # between the lines of text beside the tag
+_TEXT_X = 19                 # centre of the tag and its text
 
 
-def _timeline(draw, years, current, cx, y0, y1):
-    """Year timeline down the gutter, oldest at the top.
+def _date_lines(strip, ago):
+    """The short lines under the year tag: the day(s), then how long ago.
 
-    A hairline spine at x=cx, a short tick to its right per available year (longer at
-    decades, which also get a tiny two-digit label on the left), and a filled triangle
-    pointing at the spine from the right for the current year.
+    The tag names the first strip's year, so a year is only written here when a
+    shared screen's second strip is from another one.
     """
-    if y1 - y0 < 20:
-        return
-    lo, hi = min(years), max(years)
-    y0, y1 = y0 + 4, y1 - 4          # room for the marker at either end
-
-    def ypos(yr):
-        return (y0 + y1) // 2 if hi == lo else y0 + round((yr - lo) * (y1 - y0) / (hi - lo))
-
-    draw.line([cx, ypos(lo) - 2, cx, ypos(hi) + 2], fill=0, width=1)
-    font = _get_font(8)
-    last_label = -99
-    for yr in years:
-        y = ypos(yr)
-        if yr % 10 == 0:
-            draw.line([cx + 1, y, cx + 3, y], fill=0, width=1)
-            if y - last_label >= 10:
-                draw.text((cx - 2, y), f'{yr % 100:02d}', font=font, fill=0, anchor='rm')
-                last_label = y
+    first = strip.date
+    day = f'{_MONTHS[first.month - 1]} {first.day}'
+    lines = [day]
+    if strip.partner is not None:
+        second = strip.partner.date
+        if (second.year, second.month) == (first.year, first.month):
+            lines = [_MONTHS[first.month - 1], f'{first.day}–{second.day}']
         else:
-            draw.line([cx + 1, y, cx + 1, y], fill=0, width=1)
-    cy = ypos(current)
-    draw.polygon([(cx + 1, cy), (cx + 4, cy - 3), (cx + 4, cy + 3)], fill=0)
+            lines = [day, f'{_MONTHS[second.month - 1]} {second.day}']
+            if second.year != first.year:
+                lines.append(str(second.year))
+    if ago:
+        lines += [f'{ago} yr' if ago == 1 else f'{ago} yrs', 'ago']
+    return lines
+
+
+def _timeline(draw, years, when, lines):
+    """Year rail down the left gutter, oldest at the top, with the strip's date on it.
+
+    It spans the first to the last year in `years` and is thick down to `when`.
+    A black tag names the year there; `lines` sit under it, or above it when
+    there is no room below. Year labels the tag or its text would cover are left out.
+    """
+    cx, top, bottom = _GUT - 8, 12, _H - 12
+    lo, hi = min(years), max(years)
+    span = max(1, hi - lo)
+
+    def ypos(year):
+        return top + round(max(0, min(1, (year - lo) / span)) * (bottom - top))
+
+    cy = ypos(when.year + (when.timetuple().tm_yday - 1) / 366)
+    tag_y = max(_TAG_HALF + 1, min(_H - _TAG_HALF - 2, cy))
+    height = len(lines) * _LINE_H
+    text_top = tag_y + _TAG_HALF + 4
+    if text_top + height > _H - 2:
+        text_top = tag_y - _TAG_HALF - 4 - height
+    covered = (min(text_top, tag_y - _TAG_HALF) - 7, max(text_top + height, tag_y + _TAG_HALF) + 7)
+
+    draw.fontmode = '1'
+    draw.line([cx, top, cx, bottom], fill=0, width=1)
+    draw.rectangle([cx - 1, top, cx + 1, cy], fill=0)
+    small = _get_font(12)
+    placed = []
+    # the two ends first, so they win over a decade right next to them
+    for year in [lo, hi] + [y for y in range(lo + 1, hi) if y % 10 == 0]:
+        y = ypos(year)
+        if any(abs(y - other) < 16 for other in placed):
+            continue
+        placed.append(y)
+        if not covered[0] <= y <= covered[1]:
+            draw.line([cx - 4, y, cx, y], fill=0, width=1)
+            draw.text((cx - 7, y), str(year), font=small, fill=0, anchor='rm')
+
+    draw.rounded_rectangle([2, tag_y - _TAG_HALF, 36, tag_y + _TAG_HALF], radius=3, fill=0)
+    draw.text((_TEXT_X, tag_y), str(when.year), font=_get_font(13), fill=1, anchor='mm')
+    draw.polygon([(36, tag_y - 6), (cx + 5, tag_y), (36, tag_y + 6)], fill=0)
+    font = _get_font(13)
+    for i, line in enumerate(lines):
+        draw.text((_TEXT_X, text_top + i * _LINE_H + _LINE_H // 2), line, font=font, fill=0, anchor='mm')
 
 
 _PAIR_GAP = 8                # between two strips sharing a screen
@@ -244,16 +270,6 @@ def _layout(sizes, reserve_right=0):
     if len(sizes) == 1:
         return [strip_layout(sizes[0], reserve_right)]
     return pair_layout(sizes, reserve_right)
-
-
-def _caption_date(strip):
-    if strip.partner is None:
-        return _date_text(strip.date)
-    first, second = strip.date, strip.partner.date
-    head = _date_text(first)
-    if first.year == second.year:
-        head = head.rsplit(',', 1)[0]
-    return f'{head} & {_date_text(second)}'
 
 
 def draw_comic_screen(strip, config):
@@ -287,16 +303,8 @@ def draw_comic_screen(strip, config):
     if qr is not None:
         img.paste(qr, qr_xy)
 
-    # Left gutter, bottom to top: caption, then year ticks.
-    small = _get_font(12)
-    gx = 2
-    low = _H - 6
-    caption = _caption_date(strip)
-    ago = _years_ago(strip.date, config)
-    if ago:
-        caption += f' · {ago} yr ago' if ago == 1 else f' · {ago} yrs ago'
-    low -= _vtext(img, caption, small, gx, low) + 8
-    _timeline(draw, strip.years, strip.date.year, _GUT - 6, 6, low)
+    # Left gutter: the year rail with this strip's date.
+    _timeline(draw, strip.years, strip.date, _date_lines(strip, _years_ago(strip.date, config)))
 
     return img    # always white paper, even at night: no black edges around the strip
 

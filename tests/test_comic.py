@@ -110,7 +110,7 @@ def test_strip_covers_majority_of_panel_for_sunday_style_strips():
     assert w * h > PANEL / 2
     # a 3.5:1 daily can't exceed the width limit (~49%), but spans the whole width
     _, _, w, h = ic.strip_layout((700, 200))
-    assert w >= 776 and w * h > PANEL * 0.44
+    assert w >= 800 - ic._GUT - ic._MARGIN - 3 and w * h > PANEL * 0.40
 
 
 def test_wide_strip_is_centred_vertically():
@@ -132,27 +132,30 @@ def test_single_strip_and_single_year_render():
     assert ic.draw_comic_screen(one, {}).size == (800, 480)
 
 
-def test_timeline_skips_tiny_span():
-    d = ImageDraw.Draw(Image.new('1', (800, 480), 1))
-    ic._timeline(d, [1963], 1963, 9, 100, 110)            # too short → no-op
+def _rail(years, when, lines):
+    img = Image.new('1', (ic._GUT, 480), 1)
+    ic._timeline(ImageDraw.Draw(img), years, when, lines)
+    return img
 
 
-def test_timeline_spine_ticks_labels_and_marker():
-    img = Image.new('1', (40, 300), 1)
-    years = list(range(1950, 1991))
-    ic._timeline(ImageDraw.Draw(img), years, 1970, 12, 0, 300)
-    assert all(img.getpixel((12, y)) == 0 for y in range(10, 290))      # continuous spine
-    assert img.getpixel((14, 4)) == 0                                    # decade tick at oldest year
-    left = img.crop((0, 0, 11, 300)).convert('L').point(lambda v: 255 - v)
-    assert left.getbbox() is not None                                    # decade labels left of spine
-    mid = 4 + round(20 * 292 / 40)
-    assert img.getpixel((16, mid)) == 0 and img.getpixel((16, mid + 4)) == 1   # marker triangle base
+def test_timeline_is_thick_down_to_the_strip_and_tags_its_year():
+    img = _rail([1950, 2000], date(1975, 1, 1), ['Jan 1', '51 yrs', 'ago'])
+    cx = ic._GUT - 8
+    assert all(img.getpixel((cx, y)) == 0 for y in range(12, 469))         # continuous rail
+    assert img.getpixel((cx + 1, 100)) == 0 and img.getpixel((cx + 1, 400)) == 1
+    assert img.getpixel((4, 240)) == 0                                      # the black tag, half way
 
 
-def test_timeline_single_year_and_dense_labels():
-    img = Image.new('1', (40, 100), 1)
-    ic._timeline(ImageDraw.Draw(img), [1960, 1961, 1962, 1970], 1961, 12, 0, 100)
-    assert img.getbbox() is not None
+@pytest.mark.parametrize('when', [date(1950, 1, 1), date(1999, 12, 31), date(2001, 6, 1)])
+def test_timeline_keeps_the_tag_and_text_on_screen(when):
+    img = _rail([1950, 2000], when, ['Sep', '29–30', '76 yrs', 'ago'])
+    ys = [y for y in range(480) if img.getpixel((4, y)) == 0]
+    assert ys and 0 <= min(ys) and max(ys) < 479
+
+
+def test_timeline_single_year_and_dense_ends():
+    assert _rail([1963], date(1963, 11, 7), []).getbbox() is not None
+    assert _rail([1959, 1961, 1969, 1971], date(1961, 1, 1), ['Jan 1']).getbbox() is not None
 
 
 # --- idle hook -------------------------------------------------------------------

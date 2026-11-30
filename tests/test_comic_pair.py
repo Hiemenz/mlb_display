@@ -70,15 +70,22 @@ def test_pair_layout_stacks_without_overlap_and_stays_on_screen():
     for reserve in (0, 110):
         (x0, y0, w0, h0), (x1, y1, w1, h1) = ic.pair_layout([(900, 270), (600, 270)], reserve)
         assert y0 >= 0 and y0 + h0 < y1 and y1 + h1 <= 480
-        assert min(x0, x1) >= 18 and max(x0 + w0, x1 + w1) <= 800 - reserve
+        assert min(x0, x1) >= ic._GUT and max(x0 + w0, x1 + w1) <= 800 - reserve
 
 
-def test_caption_names_both_dates():
+def test_date_lines_name_the_day_and_how_long_ago():
     image = Image.new('L', (10, 10))
-    def caption(a, b):
-        return ic._caption_date(fc.Strip(a, image, [a.year], partner=fc.Strip(b, image, [b.year])))
-    assert caption(DAYS[0], DAYS[1]) == 'Dec 9 & Dec 10, 1991'
-    assert caption(date(1991, 12, 31), date(1992, 1, 1)) == 'Dec 31, 1991 & Jan 1, 1992'
+
+    def lines(a, b=None, ago=35):
+        partner = None if b is None else fc.Strip(b, image, [b.year])
+        return ic._date_lines(fc.Strip(a, image, [a.year], partner=partner), ago)
+
+    assert lines(DAYS[0]) == ['Dec 9', '35 yrs', 'ago']
+    assert lines(DAYS[0], ago=1) == ['Dec 9', '1 yr', 'ago']
+    assert lines(DAYS[0], ago=0) == ['Dec 9']
+    assert lines(DAYS[0], DAYS[1]) == ['Dec', '9–10', '35 yrs', 'ago']
+    assert lines(date(1991, 7, 31), date(1991, 8, 1), 0) == ['Jul 31', 'Aug 1']
+    assert lines(date(1991, 12, 31), date(1992, 1, 1), 0) == ['Dec 31', 'Jan 1', '1992']
 
 
 def test_screen_draws_both_strips_with_and_without_qr():
