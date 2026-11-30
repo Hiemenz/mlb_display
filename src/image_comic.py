@@ -218,29 +218,72 @@ def _timeline(draw, years, current, cx, y0, y1):
     draw.polygon([(cx + 1, cy), (cx + 4, cy - 3), (cx + 4, cy + 3)], fill=0)
 
 
+_PAIR_GAP = 8                # between two strips sharing a screen
+
+
+def pair_layout(sizes, reserve_right=0):
+    """Where two stacked strips of pixel `sizes` land: [(x, y, w, h), ...], top first.
+
+    Each is scaled to fit the width and half the height; the pair is centred.
+    """
+    left, right = _GUT, _W - _MARGIN - reserve_right
+    avail_h = (_H - 2 * _MARGIN - _PAIR_GAP) // 2
+    fitted = []
+    for w, h in sizes:
+        scale = min((right - left - 2) / w, avail_h / h)
+        fitted.append((max(1, round(w * scale)), max(1, round(h * scale))))
+    y = (_H - sum(h for _, h in fitted) - _PAIR_GAP) // 2
+    boxes = []
+    for w, h in fitted:
+        boxes.append((left + (right - left - w) // 2, y, w, h))
+        y += h + _PAIR_GAP
+    return boxes
+
+
+def _layout(sizes, reserve_right=0):
+    if len(sizes) == 1:
+        return [strip_layout(sizes[0], reserve_right)]
+    return pair_layout(sizes, reserve_right)
+
+
+def _caption_date(strip):
+    if strip.partner is None:
+        return _date_text(strip.date)
+    first, second = strip.date, strip.partner.date
+    head = _date_text(first)
+    if first.year == second.year:
+        head = head.rsplit(',', 1)[0]
+    return f'{head} & {_date_text(second)}'
+
+
 def draw_comic_screen(strip, config):
     """Render one Strip (see fetch_comic.Strip) as a full panel."""
     img = Image.new('1', (_W, _H), 1)
     draw = ImageDraw.Draw(img)
 
-    # Strip: border trimmed, then as big as the area right of the gutter allows.
-    gray = trim_border(strip.image.convert('L'))
-    ax, ay, aw, ah = strip_layout(gray.size)
+    # Strip(s): border trimmed, then as big as the area right of the gutter allows.
+    parts = [strip] if strip.partner is None else [strip, strip.partner]
+    grays = [trim_border(p.image.convert('L')) for p in parts]
+    sizes = [g.size for g in grays]
+    boxes = _layout(sizes)
     qr = None
     if config.get('comic_qr', False) and (url := strip_url(config, strip)):
         qr = qr_image(url)
     qr_xy = None
     if qr is not None:
         qw, qh = qr.size
-        if ay + ah <= _H - qh - _MARGIN - 2:                       # wide strip: free band underneath
-            qr_xy = (ax, _H - qh - _MARGIN)
-        elif ax + aw <= _W - _MARGIN - qw - 2:                     # strip leaves a side margin (2x2, Sundays, ...)
+        left = min(x for x, _, _, _ in boxes)
+        right = max(x + w for x, _, w, _ in boxes)
+        bottom = max(y + h for _, y, _, h in boxes)
+        if bottom <= _H - qh - _MARGIN - 2:                        # wide strip: free band underneath
+            qr_xy = (left, _H - qh - _MARGIN)
+        elif right <= _W - _MARGIN - qw - 2:                       # strip leaves a side margin (2x2, Sundays, ...)
             qr_xy = (_W - qw - _MARGIN, _H - qh - _MARGIN)
         else:                                                      # fills both ways: shrink it for a column
-            ax, ay, aw, ah = strip_layout(gray.size, reserve_right=qw + 2)
+            boxes = _layout(sizes, reserve_right=qw + 2)
             qr_xy = (_W - qw - _MARGIN, _H - qh - _MARGIN)
-    art = prepare_strip(gray, aw, ah)
-    img.paste(art, (ax, ay))
+    for gray, (ax, ay, aw, ah) in zip(grays, boxes):
+        img.paste(prepare_strip(gray, aw, ah), (ax, ay))
     if qr is not None:
         img.paste(qr, qr_xy)
 
@@ -248,7 +291,7 @@ def draw_comic_screen(strip, config):
     small = _get_font(12)
     gx = 2
     low = _H - 6
-    caption = _date_text(strip.date)
+    caption = _caption_date(strip)
     ago = _years_ago(strip.date, config)
     if ago:
         caption += f' · {ago} yr ago' if ago == 1 else f' · {ago} yrs ago'
@@ -286,7 +329,8 @@ def comic_idle_image(config, now, source=None, replay_running=None, load=None, a
     strip = current_strip(config, now, source)
     if strip is None:
         return None
-    print(f'Idle: showing comic strip from {strip.date}')
+    also = '' if strip.partner is None else f' and {strip.partner.date}'
+    print(f'Idle: showing comic strip from {strip.date}{also}')
     image = draw_comic_screen(strip, dict(config, comic_today=now.date()))
     image.info['comic'] = (config.get('comic_name', 'peanuts'), strip, now)
     return image
@@ -315,7 +359,7 @@ def main(argv=None):
     ap.add_argument('--date', type=date.fromisoformat, help='YYYY-MM-DD')
     ap.add_argument('--comic', default='peanuts')
     args = ap.parse_args(argv)
-    config = {'comic_name': args.comic, 'comic_ordered_only': True}
+    config = {'comic_name': args.comic, 'comic_ordered_only': True, 'comic_pair_short': True}
     if args.date:
         art = LocalCacheSource(args.comic).load(args.date)
         strip = None if art is None else Strip(args.date, art, [args.date.year])

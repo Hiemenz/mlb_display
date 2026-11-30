@@ -1,0 +1,90 @@
+"""Two short comic strips sharing one screen."""
+from datetime import date, datetime
+
+from PIL import Image, ImageDraw
+
+import fetch_comic as fc
+import image_comic as ic
+
+NOW = datetime(2026, 11, 30, 12, 0)          # a Monday
+DAYS = [date(1991, 12, d) for d in (9, 10, 11, 12)]
+
+
+class Source:
+    def __init__(self, counts, missing=()):
+        self.counts, self.missing = dict(zip(DAYS, counts)), set(missing)
+
+    def available(self):
+        return set(self.counts)
+
+    def panel_count(self, when):
+        return self.counts[when]
+
+    def load(self, when):
+        if when in self.missing:
+            return None
+        im = Image.new('L', (900, 270), 255)
+        ImageDraw.Draw(im).rectangle([5, 5, 894, 264], outline=0, width=4)
+        return im
+
+
+def pick(source, progress=None, pair=True):
+    return fc.current_strip({'comic_pair_short': pair}, NOW, source, {}, progress or {})
+
+
+def test_two_short_strips_come_together():
+    strip = pick(Source([2, 3, 4, 4]))
+    assert (strip.date, strip.partner.date) == (DAYS[0], DAYS[1])
+
+
+def test_no_pair_when_off_or_either_is_long_or_unreadable_or_last():
+    assert pick(Source([2, 3, 4, 4]), pair=False).partner is None
+    assert pick(Source([4, 3, 4, 4])).partner is None
+    assert pick(Source([3, 4, 4, 4])).partner is None
+    assert pick(Source([3, 1, 4, 4])).partner is None
+    assert pick(Source([3, 3, 4, 4], missing=[DAYS[1]])).partner is None
+    last = pick(Source([4, 4, 4, 3]), {'in_order': {'date': DAYS[2].isoformat(), 'since': 0}})
+    assert (last.date, last.partner) == (DAYS[3], None)
+
+
+def test_reading_place_moves_past_both(monkeypatch):
+    saved = {}
+    monkeypatch.setattr('util.load_json_file', lambda name: saved)
+    monkeypatch.setattr('util.save_off_results', lambda data, name: saved.update(data))
+    source = Source([2, 3, 4, 4])
+    fc.mark_shown('peanuts', pick(source), NOW)
+    place = saved['peanuts']['in_order']
+    assert place['last'] == DAYS[1].isoformat()
+    # still within its time on screen: the same pair stays up
+    assert pick(source, saved['peanuts']).partner.date == DAYS[1]
+    place['since'] = 0
+    assert pick(source, saved['peanuts']).date == DAYS[2]
+
+
+def test_bad_last_value_is_ignored():
+    place = {'date': DAYS[0].isoformat(), 'since': 0, 'last': 'nonsense'}
+    assert fc.next_index(DAYS, place, NOW.timestamp(), 60) == 1
+
+
+def test_pair_layout_stacks_without_overlap_and_stays_on_screen():
+    for reserve in (0, 110):
+        (x0, y0, w0, h0), (x1, y1, w1, h1) = ic.pair_layout([(900, 270), (600, 270)], reserve)
+        assert y0 >= 0 and y0 + h0 < y1 and y1 + h1 <= 480
+        assert min(x0, x1) >= 18 and max(x0 + w0, x1 + w1) <= 800 - reserve
+
+
+def test_caption_names_both_dates():
+    image = Image.new('L', (10, 10))
+    def caption(a, b):
+        return ic._caption_date(fc.Strip(a, image, [a.year], partner=fc.Strip(b, image, [b.year])))
+    assert caption(DAYS[0], DAYS[1]) == 'Dec 9 & Dec 10, 1991'
+    assert caption(date(1991, 12, 31), date(1992, 1, 1)) == 'Dec 31, 1991 & Jan 1, 1992'
+
+
+def test_screen_draws_both_strips_with_and_without_qr():
+    strip = pick(Source([2, 3, 4, 4]))
+    for qr in (False, True):
+        screen = ic.draw_comic_screen(strip, {'comic_qr': qr, 'comic_qr_host': 'comics.local'})
+        assert screen.size == (800, 480)
+        assert screen.crop((100, 0, 600, 240)).getextrema()[0] == 0
+        assert screen.crop((100, 240, 600, 480)).getextrema()[0] == 0
