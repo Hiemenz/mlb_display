@@ -2,7 +2,7 @@
 
 The strip is the screen: no title bar, no frame, and a left gutter that
 carries everything else: a year rail with a tag on the strip's year and its
-date beside the tag (how long ago sits by the QR code, or there without one). The art gets the full height. Its white scan border
+date beside the tag (how long ago sits on top of the QR code, or there without one). The art gets the full height. Its white scan border
 is trimmed first, then it is scaled as large as the panel allows.
 
     ┌────┬─────────────────────────────────────────┐
@@ -181,14 +181,11 @@ def _ago_text(ago):
     return f'{ago} yr ago' if ago == 1 else f'{ago} yrs ago'
 
 
-def _draw_ago(draw, ago, qr_xy, qr_size, beside):
-    """How long ago, next to the QR code: to its right when it sits under the art, else above it."""
-    (x, y), (w, h) = qr_xy, qr_size
+def _draw_ago(draw, ago, qr_xy, qr_width):
+    """How long ago, centred on top of the QR code."""
+    x, y = qr_xy
     draw.fontmode = '1'
-    if beside:
-        draw.text((x + w + 6, y + h // 2), _ago_text(ago), font=_get_font(15), fill=0, anchor='lm')
-    else:
-        draw.text((x + w // 2, y - 2), _ago_text(ago), font=_get_font(15), fill=0, anchor='mb')
+    draw.text((x + qr_width // 2, y - 2), _ago_text(ago), font=_get_font(15), fill=0, anchor='mb')
 
 
 def _date_lines(strip, ago):
@@ -258,6 +255,7 @@ def _timeline(draw, years, when, lines):
         draw.text((_TEXT_X, text_top + i * _LINE_H + _LINE_H // 2), line, font=font, fill=0, anchor='mm')
 
 
+_AGO_H = 20                  # room for the "years ago" line on top of the QR code
 _PAIR_GAP = 8                # between two strips sharing a screen
 
 
@@ -299,14 +297,14 @@ def draw_comic_screen(strip, config):
     qr = None
     if config.get('comic_qr', False) and (url := strip_url(config, strip)):
         qr = qr_image(url)
-    qr_xy, under = None, False
+    qr_xy = None
     if qr is not None:
         qw, qh = qr.size
         left = min(x for x, _, _, _ in boxes)
         right = max(x + w for x, _, w, _ in boxes)
         bottom = max(y + h for _, y, _, h in boxes)
-        if bottom <= _H - qh - _MARGIN - 2:                        # wide strip: free band underneath
-            qr_xy, under = (left, _H - qh - _MARGIN), True
+        if bottom <= _H - qh - _AGO_H - _MARGIN - 2:              # wide strip: free band underneath
+            qr_xy = (left, _H - qh - _MARGIN)
         elif right <= _W - _MARGIN - qw - 2:                       # strip leaves a side margin (2x2, Sundays, ...)
             qr_xy = (_W - qw - _MARGIN, _H - qh - _MARGIN)
         elif strip.partner is not None:                            # two stacked strips never shrink for it
@@ -319,10 +317,10 @@ def draw_comic_screen(strip, config):
     if qr is not None:
         img.paste(qr, qr_xy)
 
-    # How long ago goes by the QR code; without one it joins the date on the year rail.
+    # How long ago goes on top of the QR code; without one it joins the date on the year rail.
     ago = _years_ago(strip.date, config)
     if qr is not None and ago:
-        _draw_ago(draw, ago, qr_xy, qr.size, under)
+        _draw_ago(draw, ago, qr_xy, qr.size[0])
 
     # Left gutter: the year rail with this strip's date.
     _timeline(draw, strip.years, strip.date, _date_lines(strip, 0 if qr is not None else ago))

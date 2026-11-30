@@ -100,23 +100,21 @@ def test_screen_draws_both_strips_with_and_without_qr():
 
 def test_years_ago_sits_by_the_qr_code(monkeypatch):
     drawn, rail = [], []
-    monkeypatch.setattr(ic, '_draw_ago', lambda draw, ago, xy, size, beside: drawn.append((ago, beside)))
+    monkeypatch.setattr(ic, '_draw_ago', lambda draw, ago, xy, width: drawn.append(ago))
     monkeypatch.setattr(ic, '_timeline', lambda draw, years, when, lines: rail.append(lines))
     strip = pick(Source([2, 3, 4, 4]), pair=False)
     config = {'comic_today': date(2026, 11, 30), 'comic_qr_host': 'comics.local'}
     ic.draw_comic_screen(strip, dict(config, comic_qr=True))
     ic.draw_comic_screen(strip, dict(config, comic_qr=False))
-    assert [ago for ago, _ in drawn] == [34]
+    assert drawn == [34]
     assert rail == [['Dec 9'], ['Dec 9', '34 yrs', 'ago']]
 
 
-@pytest.mark.parametrize('beside', [True, False])
-def test_years_ago_text_stays_clear_of_the_qr_code(beside):
+def test_years_ago_text_sits_on_top_of_the_qr_code():
     img = Image.new('1', (800, 480), 1)
-    ic._draw_ago(ImageDraw.Draw(img), 61, (650, 370), (100, 100), beside)
+    ic._draw_ago(ImageDraw.Draw(img), 61, (650, 370), 100)
     left, top, right, bottom = ImageOps.invert(img.convert('L')).getbbox()
-    assert (left >= 750) if beside else (bottom <= 370)
-    assert right <= 800 and top >= 0
+    assert 650 <= left and right <= 750 and 370 - ic._AGO_H <= top and bottom <= 370
 
 
 @pytest.mark.parametrize('size,shown', [((900, 270), False), ((1800, 270), True)])
