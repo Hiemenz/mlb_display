@@ -379,6 +379,19 @@ def test_trade_direction_comes_from_description():
     assert [t['name'] for t in ffa._trade_teams(odd)] == ['A', 'B']
 
 
+def test_player_received_in_return_travels_the_other_way():
+    desc = ('New York Yankees traded SS José Caballero to Seattle Mariners '
+            'for RHP Michael Rucker and RHP Nathan Taylor.')
+    yanks, sea = {'id': 147, 'name': 'New York Yankees'}, {'id': 136, 'name': 'Seattle Mariners'}
+    for a, b in ((yanks, sea), (sea, yanks)):
+        for who, expected in (('José Caballero', ('New York Yankees', 'Seattle Mariners')),
+                              ('Michael Rucker', ('Seattle Mariners', 'New York Yankees'))):
+            tx = {'typeCode': 'TR', 'description': desc, 'fromTeam': a, 'toTeam': b,
+                  'person': {'id': 1, 'fullName': who}}
+            frm, to = ffa._trade_teams(tx)
+            assert (frm['name'], to['name']) == expected
+
+
 def test_fetch_includes_deduplicated_trades():
     data, _ = _fetch([_trade(), _trade(mirrored=True), _tx()], _person())
     kinds = sorted(s['kind'] for s in data['signings'])

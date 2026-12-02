@@ -64,13 +64,18 @@ def _trade_teams(tx):
     """(from_team, to_team) dicts for a trade record, direction from the description.
 
     The first team named at the start of the description is the one that gave
-    the player up. Falls back to the record's own fromTeam/toTeam.
+    the player up, unless this player is named after "for": the players
+    received in return travel the other way ("Yankees traded A to Seattle for
+    B" sends B from Seattle to the Yankees). Falls back to the record's own
+    fromTeam/toTeam.
     """
     a, b = tx.get('fromTeam') or {}, tx.get('toTeam') or {}
     desc = tx.get('description') or ''
+    name = (tx.get('person') or {}).get('fullName') or ''
+    in_return = bool(name) and name in desc.partition(' for ')[2]
     for giver, other in ((a, b), (b, a)):
         if giver.get('name') and desc.startswith(giver['name'] + ' traded'):
-            return giver, other
+            return (other, giver) if in_return else (giver, other)
     return a, b
 
 
