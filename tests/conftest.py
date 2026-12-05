@@ -34,3 +34,13 @@ def _no_season_dates(monkeypatch):
     module load (before this runs) and exercise it directly."""
     import season_phase
     monkeypatch.setattr(season_phase, 'get_season', lambda year, now_ts=None: None)
+
+
+@pytest.fixture(autouse=True)
+def _in_season_by_default(monkeypatch):
+    """The win-trend tile/views hide in the offseason; keep tests independent of
+    today's date by defaulting to in-season. Offseason tests re-patch this."""
+    import image_grid
+    import render_scoreboard
+    monkeypatch.setattr(image_grid, 'is_offseason', lambda *a, **k: False)
+    monkeypatch.setattr(render_scoreboard, 'is_offseason', lambda *a, **k: False)

@@ -161,6 +161,11 @@ def is_offseason_phase(phase):
     return phase in OFFSEASON_PHASES
 
 
+def is_offseason(now=None, bracket_series=None):
+    """True when the current phase is an offseason one (no games to chart)."""
+    return is_offseason_phase(season_phase(now, bracket_series))
+
+
 def main():
     """CLI: print the current phase."""
     series = (load_json_file('playoff_bracket.json') or {}).get('series')
