@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PIL import Image, ImageChops
 from util import load_json_file
+from season_phase import is_offseason
 from config_loader import load_config, add_config_arg
 from generate_image import orchestrate_score_board
 from game_detail_fetch import select_game, fetch_scorecard_data
@@ -238,6 +239,10 @@ def render(config, date_str=None, output_path=None, bypass_cache=False):
             image.save(output_path)
             print(f"Image saved to {output_path}")
         return (image, [(0, 0, image.width, image.height)])
+
+    if mode in ('wintrend', 'wintrend_all', 'wintrend_div') and is_offseason():
+        print("Win-trend views are hidden in the offseason")
+        return None
 
     if mode == 'wintrend':
         win_trend_data = load_json_file('win_trend.json')
