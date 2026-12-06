@@ -1123,6 +1123,24 @@ def test_grid_shows_win_trend_panel(white_image, team_data):
     assert isinstance(result, Image.Image)
 
 
+@needs_pil
+def test_grid_hides_win_trend_panel_in_offseason(white_image, team_data, monkeypatch):
+    """No win-trend tile (and no data load for it) in the offseason."""
+    import image_grid
+    monkeypatch.setattr(image_grid, 'is_offseason', lambda *a, **k: True)
+    loaded = []
+
+    def _ld(f):
+        loaded.append(f)
+        return {}
+
+    games = [_base_game(game_pk=i) for i in range(5)]
+    with patch('image_grid.load_yaml_file', return_value={'show_win_trend_panel': True}), \
+         patch('image_grid.load_json_file', side_effect=_ld):
+        image_grid.draw_out_of_town_score_board(white_image, games, team_data)
+    assert 'win_trend.json' not in loaded
+
+
 # ---------------------------------------------------------------------------
 # Featured pre-game lineup gets the wide tile
 # ---------------------------------------------------------------------------

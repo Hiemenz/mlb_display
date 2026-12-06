@@ -774,3 +774,31 @@ def test_render_wintrend_div_mode_dispatches_and_saves(tmp_path):
     assert result is not None
     mock_render.assert_called_once()
     assert os.path.exists(out)
+
+
+# ---------------------------------------------------------------------------
+# Hidden in the offseason
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('mode', ['wintrend', 'wintrend_all', 'wintrend_div'])
+def test_win_trend_modes_return_none_in_offseason(monkeypatch, mode):
+    from unittest.mock import patch
+    import render_scoreboard
+    monkeypatch.setattr(render_scoreboard, 'is_offseason', lambda *a, **k: True)
+    def _ld(filename, file_path=None):
+        loaded.append(filename)
+        return {'games': []} if filename == 'games.json' else {}
+
+    loaded = []
+    with patch('render_scoreboard.load_json_file', side_effect=_ld):
+        res = render_scoreboard.render({'display_mode': mode}, output_path='x.bmp')
+    assert res is None
+    assert not any('trend' in f for f in loaded)
+
+
+def test_is_offseason_follows_phase(monkeypatch):
+    import season_phase
+    monkeypatch.setattr(season_phase, 'season_phase', lambda *a, **k: 'offseason_hot')
+    assert season_phase.is_offseason() is True
+    monkeypatch.setattr(season_phase, 'season_phase', lambda *a, **k: 'regular')
+    assert season_phase.is_offseason() is False

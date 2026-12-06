@@ -2,6 +2,7 @@ import os
 from collections import deque
 
 from util import LIVE_STATES, POSTSEASON_GAME_TYPES, load_json_file, load_yaml_file
+from season_phase import is_offseason
 from image_assets import _get_font, ImageDraw
 from image_standings import _WC_STRIP_H
 from image_box import draw_box, draw_wide_box, draw_triple_box, draw_final_triple_box, draw_fields_box
@@ -1302,8 +1303,8 @@ def draw_out_of_town_score_board(Himage, game_state_data, team_data, date_str=No
                     use_logos=use_logos,
                 )
 
-    # Season win-trend tile — favorite team's cumulative W/L as a sparkline.
-    if config.get('show_win_trend_panel', False) and _free_slots:
+    # Season win-trend tile (hidden in the offseason: nothing is trending) — favorite team's cumulative W/L as a sparkline.
+    if config.get('show_win_trend_panel', False) and _free_slots and not is_offseason():
         _wt_data = load_json_file('win_trend.json')
         if _wt_data and _wt_data.get('games'):
             from image_win_trend import draw_win_trend_cell
