@@ -171,14 +171,14 @@ def _now_showing(when, config=None):
 def test_nothing_is_skipped_however_long_between_showings(library):
     seen, when = [], MONDAY
     for _ in range(5):
-        strip = _now_showing(when)
+        strip = _now_showing(when, {'comic_spread_years': False})
         seen.append(strip.date)
         fc.mark_shown('peanuts', strip, when)
         when += timedelta(hours=7)
         if when.weekday() == 6:
             when += timedelta(days=1)
     assert seen == ARC_A + ARC_B
-    assert _now_showing(when).date == ARC_A[0]                     # wraps round
+    assert _now_showing(when, {'comic_spread_years': False}).date == ARC_A[0]    # wraps round
     assert strip.years == sorted({d.year for d in fc.LocalCacheSource('peanuts').available()})
 
 
@@ -492,3 +492,44 @@ def test_the_exact_link_in_the_qr_code_opens(client, library, comic):
     assert url == url.upper()
     response = client.get(url[url.index('/', len('HTTP://')):], follow_redirects=True)
     assert response.status_code == 200 and response.request.path == f'/comics/{comic}/strip/{ARC_A[1]}'
+
+
+# --- hopping between years ------------------------------------------------------------
+
+def test_spread_years_alternates_years_and_keeps_each_year_in_order():
+    days = ARC_A + ARC_B
+    spread = fc.spread_years(days)
+    assert sorted(spread) == days                                  # nothing lost or repeated
+    assert [d.year for d in spread[:2]] != [spread[0].year] * 2     # first round: one per year
+    for year in (1965, 1975):
+        mine = [d for d in spread if d.year == year]
+        assert mine == sorted(mine)
+    assert fc.spread_years(list(reversed(days))) == spread          # same dates, same order
+
+
+def test_spread_years_visits_every_year_before_repeating():
+    days = [date(y, 1, d) for y in range(1950, 1960) for d in (2, 3)]
+    first_round = fc.spread_years(days)[:10]
+    assert sorted(d.year for d in first_round) == list(range(1950, 1960))
+
+
+def test_playback_does_not_walk_from_the_oldest_year(library):
+    seen, when = [], MONDAY
+    for _ in range(5):
+        strip = _now_showing(when)
+        seen.append(strip.date)
+        fc.mark_shown('peanuts', strip, when)
+        when += timedelta(hours=7)
+        if when.weekday() == 6:
+            when += timedelta(days=1)
+    assert sorted(seen) == ARC_A + ARC_B                            # all of them, once each
+    assert seen[:2] != ARC_A[:2]                                    # not simply the oldest two
+    assert {d.year for d in seen[:2]} == {1965, 1975}
+
+
+def test_next_index_follows_a_non_sorted_playlist():
+    days = [ARC_B[0], ARC_A[0], ARC_A[1]]
+    place = {'date': ARC_A[0].isoformat(), 'since': 0}
+    assert fc.next_index(days, place, 1100, 600) == 2
+    place['last'] = ARC_A[1].isoformat()
+    assert fc.next_index(days, place, 1100, 600) == 0                # wraps after the pair
