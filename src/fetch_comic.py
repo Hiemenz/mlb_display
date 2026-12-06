@@ -16,8 +16,8 @@ something else.
 """
 import json
 import os
+import random
 import re
-from bisect import bisect_left, bisect_right
 from datetime import date, timedelta
 from datetime import date as _Date    # Strip has a field named 'date' that shadows the type
 from typing import NamedTuple, Optional, Protocol
@@ -265,24 +265,59 @@ def load_progress(comic):
     return entry if isinstance(entry, dict) else {}
 
 
+def spread_years(days):
+    """`days` reordered so the screen hops from year to year instead of reading oldest first.
+
+    Each year keeps its own strips in date order. The result takes one strip from every
+    year that still has some, years in a different (fixed) order each round, then
+    starts the next round. The same dates always give the same order, so the reading
+    place saved between runs stays valid.
+    """
+    by_year = {}
+    for d in sorted(days):
+        by_year.setdefault(d.year, []).append(d)
+    spread, rnd = [], 0
+    while by_year:
+        years = sorted(by_year)
+        random.Random(rnd).shuffle(years)
+        for y in years:
+            spread.append(by_year[y].pop(0))
+            if not by_year[y]:
+                del by_year[y]
+        rnd += 1
+    return spread
+
+
+def _saved_day(place):
+    """The date in a saved reading place, or None."""
+    try:
+        return date.fromisoformat((place or {}).get('date'))
+    except (TypeError, ValueError):
+        return None
+
+
 def next_index(days, place, now_ts, dwell_seconds):
-    """Which date in the sorted playlist is up, given the saved `place` (the last strip actually shown).
+    """Which date in the playlist is up, given the saved `place` (the last strip actually shown).
 
     That strip stays up until `dwell_seconds` after it first appeared, then the one
-    after it is next. However long ago it was shown, nothing is skipped. If it has
-    since left the playlist, the next later date is up. Wraps to the oldest.
+    after it in the list is next. However long ago it was shown, nothing is skipped.
+    If it has since left the playlist, the next later date is up. Wraps to the start.
     """
     try:
         saved = date.fromisoformat((place or {}).get('date'))
     except (TypeError, ValueError):
         return 0
-    i = bisect_left(days, saved)
-    if i < len(days) and days[i] == saved and not 0 <= now_ts - place.get('since', 0) < dwell_seconds:
+    pos = {d: i for i, d in enumerate(days)}
+    if saved not in pos:    # gone from the playlist: carry on from the next later date
+        later = [d for d in days if d > saved]
+        return pos[min(later)] if later else 0
+    i = pos[saved]
+    if not 0 <= now_ts - place.get('since', 0) < dwell_seconds:
         try:    # 'last' is the second strip of a shared screen: carry on after it
-            saved = max(saved, date.fromisoformat(place.get('last')))
-        except (TypeError, ValueError):
+            i = max(i, pos[date.fromisoformat(place.get('last'))])
+        except (KeyError, TypeError, ValueError):
             pass
-        i = bisect_right(days, saved)
+        i += 1
     return i % len(days)
 
 
@@ -324,7 +359,19 @@ def current_strip(config, now, source=None, prefs=None, progress=None):
     if not days:
         return None
     dwell = max(0, int(config.get('comic_arc_minutes', 25))) * 60
-    start = next_index(days, progress.get(cursor), now.timestamp(), dwell)
+    place = progress.get(cursor)
+    if config.get('comic_spread_years', True):
+        gone = _saved_day(place)
+        if gone is not None and gone not in days:
+            # the strip on screen was blocked or left the list: take the one that followed it
+            full = spread_years(days + [gone])
+            days = [d for d in full if d != gone]
+            start = full.index(gone) % len(days)
+        else:
+            days = spread_years(days)
+            start = next_index(days, place, now.timestamp(), dwell)
+    else:
+        start = next_index(days, place, now.timestamp(), dwell)
     years = sorted({d.year for d in source.available()})    # the whole run, not just what plays
     for offset in range(len(days)):
         i = (start + offset) % len(days)
