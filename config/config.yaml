@@ -330,6 +330,8 @@ comic_idle_blocks: [1, 3]
 comic_arc_minutes: 25
 # Only strips with a checked order in config/comic_panel_order.yaml.
 comic_ordered_only: true
+# Hop from year to year (each year still reads in date order) instead of oldest first.
+comic_spread_years: true
 # Two comics of 2 or 3 panels that come one after the other share a screen, stacked.
 comic_pair_short: true
 # On Sundays show a Sunday strip, when one has a checked order (else the weekdays go on).
