@@ -2084,15 +2084,6 @@ def draw_box(Himage, start_x, start_y, game_data, team_data, score_changed=False
         _sw_x    = (horizonta_len - _sw_w) // 2
         _sw_y    = (20 * s - 18 * s) // 2
         _draw_bold_text(draw, (start_x + _sw_x, start_y + _sw_y), _sw_text, font18, s)
-    elif _is_walkoff:
-        # Walkoff replaces the header duration (which moves between the team
-        # rows below, mirroring the SWEEP layout) — font14 (not font18, like
-        # SWEEP) so the wider word doesn't collide with the "Final" label.
-        _wo_text = 'WALKOFF'
-        _wo_w    = int(font14.getlength(_wo_text))
-        _wo_x    = (horizonta_len - _wo_w) // 2
-        _wo_y    = 3 * s
-        _draw_bold_text(draw, (start_x + _wo_x, start_y + _wo_y), _wo_text, font14, s)
     # _dh_scheduled's "Game N" label is drawn later, in the same small corner
     # spot the moved duration uses for sweep/walkoff finals (see below), so the
     # header stays free for the venue name.
@@ -2122,6 +2113,20 @@ def draw_box(Himage, start_x, start_y, game_data, team_data, score_changed=False
     _ser_content_left_x = _draw_series_header_state(
         ctx, game_data, away_team_name, home_team_name, away_team_id, home_team_id, _ser)
     draw = ctx.draw  # refresh after potential paste inside the helper
+
+    # WALK-OFF replaces the header duration (which moves between the team rows,
+    # like SWEEP). It sits centred in the gap between "Final" and the series
+    # chip, in the largest size that fits, so it never touches either.
+    if _is_walkoff and not _is_sweep_early:
+        _wo_left = start_x + _total_time_w + 4 * s
+        _wo_right = _ser_content_left_x - 3 * s
+        for _wo_text, _wo_font in (('WALK-OFF', font14), ('WALK-OFF', _get_font(12 * s)),
+                                   ('WALKOFF', _get_font(11 * s)), ('WO', font14)):
+            _wo_w = int(_wo_font.getlength(_wo_text))
+            if _wo_w + 6 * s <= _wo_right - _wo_left or _wo_text == 'WO':
+                break
+        _wo_x = _wo_left + max(0, (_wo_right - _wo_left - _wo_w) // 2)
+        _draw_bold_text(draw, (_wo_x, start_y + 3 * s), _wo_text, _wo_font, s)
 
     # Delay reason — right-anchored where the venue normally lives.
     _is_any_delay = (
@@ -3995,22 +4000,35 @@ def draw_fields_box(Himage, start_x, start_y, game_data, team_data, scale=1):
         fill=255, outline=0,
     )
 
+    # Centre text is the score and state; the team logos (or abbreviations when a
+    # logo is missing) sit at the two ends of the strip.
+    score = f'{away_r}-{home_r}' if away_r is not None and home_r is not None else ''
     if state in ('Final', 'Game Over', 'Final: Tied'):
-        score = f'{away_r}-{home_r}' if away_r is not None and home_r is not None else ''
-        hdr = f'{away} {score} {home} F' if score else f'{away} @ {home} F'
+        mid = f'{score} F'.strip()
     elif state in ('In Progress',):
-        score = f'{away_r}-{home_r}' if away_r is not None and home_r is not None else ''
         _side = {'Top': 'T', 'Bottom': 'B', 'Middle': 'M', 'End': 'E'}.get(ing_state, '')
         _ing = f'{_side}{inning}' if inning else ''
         _outs = f' {outs}o' if _ing else ''
-        hdr = f'{away} {score} {home} {_ing}{_outs}'.strip() if score else f'{away} @ {home}'
+        mid = f'{score} {_ing}{_outs}'.strip()
     else:
-        start_time = game_data.get('game_start', '')
-        hdr = f'{away} @ {home}' + (f' {start_time}' if start_time else '')
+        mid = game_data.get('game_start', '') or '@'
+    mid = mid or '@'
 
-    _hdr_w = int(font.getlength(hdr))
-    _hdr_x = start_x + max(0, (W - _hdr_w) // 2)
-    draw.text((_hdr_x, start_y + (HDR_H - font.getbbox('Ay')[3]) // 2), hdr, font=font, fill=0)
+    _lsz = HDR_H - 4 * s
+    _ty = start_y + (HDR_H - font.getbbox('Ay')[3]) // 2
+    _mid_w = int(font.getlength(mid))
+    draw.text((start_x + (W - _mid_w) // 2, _ty), mid, font=font, fill=0)
+    for _abbr, _tid, _left in ((away, away_id, True), (home, home_id, False)):
+        _lg = _logo_small(_abbr, _tid, size=_lsz)
+        _tw = int(font.getlength(_abbr))
+        if _lg is not None:
+            _lx = start_x + 2 * s if _left else start_x + W - 2 * s - _lg.width
+            Himage.paste(_lg, (_lx, start_y + (HDR_H - _lg.height) // 2))
+            _tx = _lx + _lg.width + 2 * s if _left else _lx - 2 * s - _tw
+        else:
+            _tx = start_x + 3 * s if _left else start_x + W - 3 * s - _tw
+        draw.text((_tx, _ty), _abbr, font=font, fill=0)
+    draw = ImageDraw.Draw(Himage)
 
     # Field diagram — fills the cell below the header
     _draw_field_cell(

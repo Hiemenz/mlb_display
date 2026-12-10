@@ -35,6 +35,18 @@ On a quiet evening every game is final and the spare tiles fill with bullpen usa
 
 ![Scoreboard, all games final](docs/screens/scoreboard-finals.png)
 
+#### Postseason, and the end of a game
+
+In the postseason a finished game grows into a three-cell tile: the final box, a hit and out tally with the linescore, and the park with **every ball in play** plotted, a filled dot for a hit and a hollow one for an out.
+
+![Postseason scoreboard with a spray chart for each finished game](docs/screens/postseason.png)
+
+When a single game is the only one left on the screen, as after the last out of a World Series game, the spray chart sits beside the final box with the league leaders around it:
+
+![End of a World Series game](docs/screens/end-of-game.png)
+
+Walk-offs are marked `WALK-OFF` in the tile header, as in the second tile of the first screen above.
+
 #### Minor league games
 
 When MLB has no games, or `league_mode: aaa` is set, the same grid shows Triple-A. Other levels work through `sport_id_priority` or `--sport-id` (12 Double-A, 13 High-A, 14 Single-A). Minor league clubs get their own logos, downloaded the first time they appear. With `league_mode: aaa` the standings strips switch to the IL and PCL.
@@ -45,8 +57,8 @@ When MLB has no games, or `league_mode: aaa` is set, the same grid shows Triple-
 
 | Mode | Screen |
 |---|---|
-| `fields` | The same grid, but each tile is the venue's outfield, with wall distances and a spray chart. All 30 parks are drawn. |
-| `scorecard` | A scorer-style at-bat grid for both teams in one game. |
+| `fields` | The same grid, but each tile is the venue's outfield, with wall distances and a spray chart, and both team logos in the header. All 30 parks are drawn. |
+| `scorecard` | A scorer-style at-bat grid for both teams in one game, with a pitcher table on the right. |
 | `bracket` | The postseason tree, from wild card to World Series. |
 | `quadrant` | All 30 teams plotted by offense against run prevention ([details](docs/team-quadrant.md)). |
 | `derby` | The Home Run Derby bracket. It switches on by itself on Derby day. |
