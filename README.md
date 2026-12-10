@@ -23,23 +23,68 @@ Other things on the grid: standings sidebar with streak badges and clinch boxes,
 
 ### Display modes
 
-Set `display_mode` in `config/config.yaml` (or the `DISPLAY_MODE` environment variable).
+Set `display_mode` in `config/config.yaml` (or the `DISPLAY_MODE` environment variable). Every image below is a real render at the panel's 800×480, made from actual MLB data with the team logos on.
 
-| Mode | What it is |
+#### `scoreboard` (the default)
+
+A live afternoon: finished games with the winner's logo watermarked behind the score, games in progress with bases, count and pitch zone, the next games with lineups, and standings down both edges. Your team's game grows into a wide cell with the park's outfield wall.
+
+![Scoreboard, mid-afternoon](docs/screens/scoreboard-live.png)
+
+On a quiet evening every game is final and the spare tiles fill with bullpen usage, league leaders, news or transactions:
+
+![Scoreboard, all games final](docs/screens/scoreboard-finals.png)
+
+#### Minor league games
+
+When MLB has no games, or `league_mode: aaa` is set, the same grid shows Triple-A. Other levels work through `sport_id_priority` or `--sport-id` (12 Double-A, 13 High-A, 14 Single-A). Minor league clubs get their own logos, downloaded the first time they appear. With `league_mode: aaa` the standings strips switch to the IL and PCL.
+
+![Triple-A scoreboard with live games and the Triple-A logos](docs/screens/minor-league.png)
+
+#### Other modes
+
+| Mode | Screen |
 |---|---|
-| `scoreboard` | The 5×3 grid above. The default. |
-| `fields` | The same grid, but each tile is a venue-accurate outfield diagram with a spray chart. All 30 parks are drawn. |
-| `scorecard` | A scorer-style at-bat grid for both teams in a game. |
+| `fields` | The same grid, but each tile is the venue's outfield, with wall distances and a spray chart. All 30 parks are drawn. |
+| `scorecard` | A scorer-style at-bat grid for both teams in one game. |
 | `bracket` | The postseason tree, from wild card to World Series. |
 | `quadrant` | All 30 teams plotted by offense against run prevention ([details](docs/team-quadrant.md)). |
 | `derby` | The Home Run Derby bracket. It switches on by itself on Derby day. |
-| `race` | Every division and wild-card race on one screen, with magic and elimination numbers. |
-| `wintrend`, `wintrend_all`, `wintrend_div` | Season win-trend charts: your team, all 30 teams as sparklines, or the six division races. Hidden in the off-season. |
-| `linescore` | The older two-game layout. |
+| `race` | Every division and wild-card race on one screen, with clinch and elimination marks. |
+| `wintrend` | Your team's season pace against .500. Hidden in the off-season. |
+| `wintrend_all` | All 30 teams as sparklines. |
+| `wintrend_div` | The six division races, one chart each. |
+| `linescore` | The older layout with a date header. |
 
-On days with no games the screen never goes blank. It rotates through the next games, recent transactions with a bouncing team mascot, the quadrant, this day in history, and an optional Peanuts comic strip ([details](docs/idle-screen-and-comics.md)).
+| | |
+|---|---|
+| ![Fields](docs/screens/fields.png) | ![Scorecard](docs/screens/scorecard.png) |
+| `fields` | `scorecard` |
+| ![Bracket](docs/screens/bracket.png) | ![Quadrant](docs/screens/quadrant.png) |
+| `bracket` | `quadrant` |
+| ![Derby](docs/screens/derby.png) | ![Race](docs/screens/race.png) |
+| `derby` | `race` |
+| ![Win trend](docs/screens/wintrend.png) | ![All teams](docs/screens/wintrend-all.png) |
+| `wintrend` | `wintrend_all` |
+| ![Divisions](docs/screens/wintrend-div.png) | |
+| `wintrend_div` | |
 
-![Fields mode](docs/fields_mode.png)
+#### Lockout mode
+
+When there is no baseball to show (a lockout, the off-season, or an off day), the display turns into a **Peanuts comic strip** instead of a blank panel. Strips play in date order from 1950, with a year rail down the left edge, a hand-lettered date, and a QR code that opens the strip on your phone. The layout is below with the artwork left out, since the strips are Charles Schulz's work and stay on your own machine. It is the `idle_comic_rotation` setting, and [the details](docs/idle-screen-and-comics.md) cover how it shares the screen with signings and trades.
+
+![Lockout mode layout](docs/screens/lockout.png)
+
+#### Idle screens
+
+On a day with no games the screen rotates through these (and lockout mode joins in when enabled):
+
+| | |
+|---|---|
+| ![Next games](docs/screens/next-games.png) | ![Recent moves](docs/screens/recent-moves.png) |
+| Next games, with probable pitchers and a countdown | Recent transactions, with a team mascot bouncing across the screen |
+| ![This day in history](docs/screens/this-day.png) | |
+| This day in history | |
 
 ## How it works
 
