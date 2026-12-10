@@ -37,7 +37,7 @@ On a quiet evening every game is final and the spare tiles fill with bullpen usa
 
 #### Postseason, and the end of a game
 
-In the postseason a finished game grows into a three-cell tile: the final box, a hit and out tally with the linescore, and the park with **every ball in play** plotted, a filled dot for a hit and a hollow one for an out.
+In the postseason a finished game grows into a three-cell tile: the final box, a hit and out tally with the linescore, and the park with **every ball in play** plotted, a filled dot for a hit and a cross for an out.
 
 ![Postseason scoreboard with a spray chart for each finished game](docs/screens/postseason.png)
 
