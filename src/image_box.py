@@ -3413,6 +3413,13 @@ def draw_wide_box(Himage, start_x, start_y, game_data, team_data,
     return Himage
 
 
+def _draw_out_mark(draw, x, y, r):
+    """An out on the spray chart: a small cross, so it never reads as the hollow
+    half of a filled/hollow pair (hits stay filled dots)."""
+    draw.line([(x - r, y - r), (x + r, y + r)], fill=0, width=1)
+    draw.line([(x - r, y + r), (x + r, y - r)], fill=0, width=1)
+
+
 def draw_final_triple_box(Himage, start_x, start_y, game_data, team_data,
                           use_logos=False, logo_x_offset=2, scale=1):
     """Postseason finished-game tile, 3 cells wide (435×130 px).
@@ -3420,7 +3427,7 @@ def draw_final_triple_box(Himage, start_x, start_y, game_data, team_data,
     Cell 1 (135 px): the normal final box — score, hits/errors, pitchers of record.
     Cell 2 (150 px): hit/out tally on top, inning-by-inning linescore at the bottom.
     Cell 3 (150 px): the venue field with the game's full spray chart — every ball
-    in play, a filled dot for a hit and a hollow one for an out. Cell 3 carries no
+    in play, a filled dot for a hit and a cross for an out. Cell 3 carries no
     text, so nothing sits on top of the field.
     """
     s = scale
@@ -3457,8 +3464,10 @@ def draw_final_triple_box(Himage, start_x, start_y, game_data, team_data,
     for i, (filled, label, n) in enumerate(((True, 'Hits', n_hit), (False, 'Outs', len(hits) - n_hit))):
         y = start_y + 10 * s + i * 20 * s
         cx = mx + 22 * s
-        draw.ellipse([cx - r, y + 5 * s - r, cx + r, y + 5 * s + r],
-                     fill=0 if filled else None, outline=0)
+        if filled:
+            draw.ellipse([cx - r, y + 6 * s - r, cx + r, y + 6 * s + r], fill=0)
+        else:
+            _draw_out_mark(draw, cx, y + 6 * s, r)
         draw.text((cx + 10 * s, y), f"{label}  {n}", font=font, fill=0)
 
     # Cell 3: field only. vis_h=150 centres it across the full grid slot.
@@ -3883,7 +3892,7 @@ def _draw_field_cell(draw, Himage, fx, fy, fw, fh, game_data, scale=1, y_offset=
                 if is_hit:
                     draw.ellipse([px - r, py - r, px + r, py + r], fill=0)
                 else:
-                    draw.ellipse([px - r, py - r, px + r, py + r], outline=0)
+                    _draw_out_mark(draw, px, py, r)
         return Himage
 
     # Batted-ball markers — last 7 balls put in play (fair or foul).
