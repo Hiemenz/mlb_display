@@ -149,6 +149,30 @@ def _try_download_logo(abbr, team_id=None, sport_id=None):
     return False
 
 
+def _lighten_dark_badge(gray, alpha):
+    """Turn a dark round badge (most minor league crests) into a light one.
+
+    A crest drawn on a dark disc dithers to a solid black blob at the 14-24 px the
+    scoreboard uses, losing its letter. Inverting the badge's tones gives a light
+    disc with a dark letter, and a dark ring keeps the outline. Logos that are not
+    mostly-filled and dark are returned unchanged.
+    """
+    w, h = gray.size
+    mask = alpha.point(lambda p: 255 if p > 32 else 0)
+    covered = sum(1 for v in mask.getdata() if v) / float(w * h)
+    if covered < 0.55:
+        return gray
+    from PIL import ImageStat
+    if ImageStat.Stat(gray, mask=mask).mean[0] >= 110:
+        return gray
+    inverted = ImageOps.autocontrast(ImageOps.invert(gray), cutoff=1)
+    out = Image.new('L', (w, h), 255)
+    out.paste(inverted, mask=mask)
+    ring = max(3, min(w, h) // 9)
+    ImageDraw.Draw(out).ellipse([0, 0, w - 1, h - 1], outline=0, width=ring)
+    return out
+
+
 def _load_logo_gray(abbr, team_id):
     """Load a team logo PNG and return it as a grayscale (L-mode) PIL Image, or None.
 
@@ -239,6 +263,8 @@ def _load_logo_gray(abbr, team_id):
                 bg = Image.new('RGBA', img.size, (255, 255, 255, 255))
                 bg.paste(img, mask=img.split()[3])
                 result = bg.convert('L')
+                if abbr not in invert_config:
+                    result = _lighten_dark_badge(result, img.split()[3])
                 break
             except Exception:
                 pass
