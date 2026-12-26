@@ -11,6 +11,8 @@ When there are no games at all for the day (e.g. the All-Star break, a postseaso
 3. **Quadrant** — the offense-vs-pitching chart.
 4. **This day in history** — disable with `idle_history_rotation: false`.
 
+**Lockout counter:** while `lockout_start` is set, the comic screen shows the days since then in the bottom right corner, under the QR code. Set `lockout_end` and it reads "LOCKOUT IS OVER!" for `lockout_over_days` days.
+
 **Comic screen, a.k.a. lockout mode** (opt-in, `idle_comic_rotation: true`): a full-panel comic strip. It takes the 15-minute blocks in `comic_idle_blocks` (default `[2, 3]`); in the off-season it instead takes turns with signings and trades, going by what was shown last, and has every run when there are none. Strips are never committed. They live in the gitignored `data/comics/<comic>/` (`comic_name`, default `peanuts`), either as panel folders built by `scripts/build_comic_cache.py` (below) or as your own whole images named `YYYY-MM-DD.png`. To use another source, implement the `ComicSource` protocol in `src/fetch_comic.py`.
 
 - **Date order.** Strips play oldest first. The screen makes no claim about stories: the automatic arc detection grouped unrelated gags, so it is no longer used for the display or web pages.
