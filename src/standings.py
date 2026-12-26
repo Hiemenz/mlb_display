@@ -22,7 +22,7 @@ leauge_dict = {
     233:'Pacific Coast League East',
     231:'Pacific Coast League West',
 }
-team_abbreviation_list = {}
+team_abbreviation_list: dict[str, str] = {}
 
 def get_teams(team_id):
     """Fetch and cache the abbreviation for team_id from the MLB Stats API."""
