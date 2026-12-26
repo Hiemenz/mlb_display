@@ -15,6 +15,9 @@ is trimmed first, then it is scaled as large as the panel allows.
     │2000┤     (wide strips are centred vertically)│
     └────┴─────────────────────────────────────────┘
 
+During an MLB lockout a black pill in the bottom right counts the days, with
+the QR code on top of it.
+
 The page stays white paper with black ink in dark mode too (no black edges).
 """
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
@@ -317,6 +320,93 @@ def _layout(sizes, reserve_right=0):
     return pair_layout(sizes, reserve_right)
 
 
+# --- MLB lockout counter ------------------------------------------------------
+
+_PILL_FONT = 16
+_PILL_PAD = 9                # beside the text
+_PILL_GAP = 3                # between the pill and the QR code above it
+
+
+def _as_date(value):
+    from datetime import date as _date
+    if isinstance(value, _date):
+        return value
+    try:
+        return _date.fromisoformat(str(value).strip())
+    except ValueError:
+        return None
+
+
+def lockout_words(config):
+    """The pill's two halves for the reference date, or None when there is no pill.
+
+    Counts days since `lockout_start`. From `lockout_end` it says the lockout is
+    over, for `lockout_over_days` days. A blank or unreadable start turns it off.
+    """
+    from datetime import date as _date
+    today = config.get('comic_today') or _date.today()
+    start, end = _as_date(config.get('lockout_start')), _as_date(config.get('lockout_end'))
+    if start is None or today < start:
+        return None
+    if end is not None and today >= end:
+        over = (today - end).days < config.get('lockout_over_days', 7)
+        return ('LOCKOUT', 'IS OVER!') if over else None
+    days = (today - start).days
+    return 'LOCKOUT', f'{days} DAY' if days == 1 else f'{days} DAYS'
+
+
+def lockout_pill(words, stacked=False):
+    """1-bit black pill: one line, or two when `stacked` (for a narrow margin)."""
+    lines = list(words) if stacked else [(' ' if words[1] == 'IS OVER!' else ' · ').join(words)]
+    font = _get_font(_PILL_FONT)
+    width = max(round(font.getlength(t)) for t in lines) + 2 * _PILL_PAD
+    height = 18 * len(lines) + 10
+    img = Image.new('1', (width, height), 1)
+    draw = ImageDraw.Draw(img)
+    draw.fontmode = '1'
+    draw.rounded_rectangle([0, 0, width - 1, height - 1], radius=6, fill=0)
+    for i, line in enumerate(lines):
+        draw.text((width // 2, 5 + 18 * i + 9), line, font=font, fill=1, anchor='mm')
+    return img
+
+
+def _place_with_pill(sizes, qr, words):
+    """Art boxes plus where the QR code and the lockout pill go, none overlapping.
+
+    Returns (boxes, qr_xy, pill, pill_xy). The QR code sits on top of the pill in
+    the bottom right corner. The art only shrinks when there is no blank space.
+    """
+    wide, narrow = lockout_pill(words), lockout_pill(words, stacked=True)
+    qw, qh = qr.size if qr is not None else (0, 0)
+    boxes = _layout(sizes)
+    right = max(x + w for x, _, w, _ in boxes)
+    bottom = max(y + h for _, y, _, h in boxes)
+    margin = _W - right - _MARGIN - 2
+
+    def column(pill):
+        x, y = _W - _MARGIN - pill.width, _H - _MARGIN - pill.height
+        qr_xy = None if qr is None else (_W - _MARGIN - qw, y - _PILL_GAP - qh)
+        return qr_xy, pill, (x, y)
+
+    def stack_height(pill):
+        return pill.height + (_PILL_GAP + qh + _AGO_H if qr is not None else 0)
+
+    for pill in (wide, narrow):                                  # a side margin takes the column
+        if margin >= max(qw, pill.width):
+            return (boxes, *column(pill))
+        moved = _layout(sizes, reserve_right=max(qw, pill.width) + 2)
+        if [b[2:] for b in moved] == [b[2:] for b in boxes]:     # sliding the art left is free
+            return (moved, *column(pill))
+    if bottom <= _H - stack_height(wide) - _MARGIN - 2:          # or a tall band underneath
+        return (boxes, *column(wide))
+    if bottom <= _H - max(wide.height, qh + _AGO_H if qr is not None else 0) - _MARGIN - 2:
+        _, pill, pill_xy = column(wide)                          # a low band: side by side
+        left = min(x for x, _, _, _ in boxes)
+        return boxes, None if qr is None else (left, _H - qh - _MARGIN), pill, pill_xy
+    boxes = _layout(sizes, reserve_right=max(qw, narrow.width) + 2)
+    return (boxes, *column(narrow))
+
+
 def draw_comic_screen(strip, config):
     """Render one Strip (see fetch_comic.Strip) as a full panel."""
     img = Image.new('1', (_W, _H), 1)
@@ -330,8 +420,11 @@ def draw_comic_screen(strip, config):
     qr = None
     if config.get('comic_qr', False) and (url := strip_url(config, strip)):
         qr = qr_image(url)
-    qr_xy = None
-    if qr is not None:
+    qr_xy = pill = pill_xy = None
+    words = lockout_words(config)
+    if words is not None:
+        boxes, qr_xy, pill, pill_xy = _place_with_pill(sizes, qr, words)
+    elif qr is not None:
         qw, qh = qr.size
         left = min(x for x, _, _, _ in boxes)
         right = max(x + w for x, _, w, _ in boxes)
@@ -349,6 +442,8 @@ def draw_comic_screen(strip, config):
         img.paste(prepare_strip(gray, aw, ah), (ax, ay))
     if qr is not None:
         img.paste(qr, qr_xy)
+    if pill is not None:
+        img.paste(pill, pill_xy)
 
     # The date is a big title wherever there's blank room above the art, but never on a 2x2 grid.
     grid = strip.partner is None and strip.panels == 4
