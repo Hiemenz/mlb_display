@@ -129,7 +129,7 @@ The e-paper drivers are not in the lockfile. On the Pi, install them into the ve
 uv pip install --python .venv/bin/python spidev gpiozero RPi.GPIO
 ```
 
-On an older Raspberry Pi OS with Python 3.9, `uv sync --python 3.11` builds the venv with a newer Python. On a 32-bit Pi, numpy compiles from source and takes about 20 minutes, so run it in `tmux`.
+Python 3.11 or newer is required. On an older Raspberry Pi OS with Python 3.9, `uv sync --python 3.11` builds the venv with a newer Python. On a 32-bit Pi, numpy and Pillow may compile from source, which takes 20 minutes or more, so run it in `tmux`.
 
 Copy `.env.example` to `.env` for the optional Slack tokens. On a laptop or any machine without the display, the hardware step is skipped and the image is saved to `resulting_image.bmp`.
 
