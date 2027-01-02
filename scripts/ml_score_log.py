@@ -20,7 +20,7 @@ import predict_features as pf  # noqa: E402
 from game_detail_fetch import fetch_live_feed  # noqa: E402
 
 # Top-pick accuracy on the 2026 test season (scripts/ml_train.py).
-EXPECTED = {'pitch': 0.450, 'play': 0.334}
+EXPECTED = {'pitch': 0.455, 'play': 0.334}
 # Fewer calls than this and a bad stretch is just luck.
 MIN_CALLS = 2000
 SLACK = 0.03

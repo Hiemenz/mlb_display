@@ -81,6 +81,8 @@ def _draw_column(draw, x, y, w, title, rows):
 
 def draw_prediction_cell(Himage, sx, sy, data):
     """Draw the tile at pixel (sx, sy). data: predictions.json."""
+    if 'boxes' in data:
+        return draw_report_cell(Himage, sx, sy, data)
     draw = ImageDraw.Draw(Himage)
     panel_cell.draw_chrome(draw, sx, sy, 'Prediction')
     _draw_win(draw, sx, sy, data)

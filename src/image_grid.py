@@ -1,4 +1,5 @@
 import os
+from predict_report import for_slate as report_for_slate
 from collections import deque
 
 from util import LIVE_STATES, POSTSEASON_GAME_TYPES, load_json_file, load_yaml_file
@@ -923,12 +924,12 @@ def prediction_for(game_state_data, config):
     if not config.get('show_prediction_panel', False):
         return None
     data = load_json_file('predictions.json')
-    if not isinstance(data, dict) or data.get('home_win') is None:
-        return None
-    for g in game_state_data or []:
-        if g.get('game_pk') == data.get('game_pk') and g.get('detailed_state') not in _FINAL_STATES:
-            return data
-    return None
+    if isinstance(data, dict) and data.get('home_win') is not None:
+        for g in game_state_data or []:
+            if g.get('game_pk') == data.get('game_pk') and g.get('detailed_state') not in _FINAL_STATES:
+                return data
+    # Nothing left to predict: how the day's calls turned out takes the tile.
+    return report_for_slate(game_state_data)
 
 
 def _make_room_for_prediction(game_list, slots, prediction, team_data, config):

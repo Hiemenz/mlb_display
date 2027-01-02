@@ -62,6 +62,9 @@ def _dense_output(model, x):
 
 def probabilities(model, x):
     """Class probabilities for one feature row. Binary models give [p0, p1]."""
+    if model['kind'] == 'average':
+        parts = [probabilities(part, x) for part in model['parts']]
+        return [sum(column) / len(parts) for column in zip(*parts)]
     if model['kind'] == 'trees':
         raw = [0.0] * model['outputs']
         for i, tree in enumerate(model['trees']):

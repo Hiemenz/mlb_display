@@ -13,6 +13,7 @@ import image_prediction
 import main as main_mod
 import predict
 import predict_features as pf
+import predict_report
 
 FF, SL = pf.PITCH_TYPES.index('FF'), pf.PITCH_TYPES.index('SL')
 
@@ -183,6 +184,11 @@ class TestRuntime:
             predict.log_prediction({'game_pk': 7, 'pitch_no': number})
         with open(predict.LOG_PATH) as f:
             assert [json.loads(x)['pitch_no'] for x in f] == [1, 2]
+
+    def test_average_of_two_models(self):
+        parts = [{'kind': 'trees', 'outputs': 2, 'trees': [1.0, 0.0]},
+                 {'kind': 'trees', 'outputs': 2, 'trees': [0.0, 1.0]}]
+        assert predict.probabilities({'kind': 'average', 'parts': parts}, [0]) == pytest.approx([0.5, 0.5])
 
     def test_model_kinds(self):
         assert predict.probabilities(BUNDLE[0]['win'], [1]) == pytest.approx([0.269, 0.731], 0.01)
@@ -373,3 +379,85 @@ def test_score_log():
     assert any('run: said 25.0%' in line for line in sl.report(totals))
     assert 'retrain' in sl.report({'pitch': [600, 2000]})[0]
     assert sl.report({}) == ['Nothing to score yet.']
+
+
+def _report_feed(pk=1, kind='R', day='2026-09-26'):
+    """A finished one-pitch game the home team wins 1-0."""
+    play = {
+        'about': {'inning': 1, 'isTopInning': False, 'isComplete': True},
+        'matchup': {'batter': {'id': 2}, 'pitcher': {'id': 3},
+                    'batSide': {'code': 'R'}, 'pitchHand': {'code': 'R'}},
+        'result': {'eventType': 'home_run', 'awayScore': 0, 'homeScore': 1},
+        'count': {'outs': 0},
+        'playEvents': [{'isPitch': True, 'details': {'type': {'code': 'FF'}},
+                        'count': {'balls': 0, 'strikes': 0, 'outs': 0}}],
+    }
+    team = {'record': {'wins': 1, 'losses': 1}}
+    return {'gamePk': pk,
+            'gameData': {'game': {'type': kind, 'season': '2026'},
+                         'datetime': {'officialDate': day},
+                         'teams': {'home': dict(team, id=10), 'away': dict(team, id=11)}},
+            'liveData': {'plays': {'allPlays': [play]}}}
+
+
+class TestReport:
+    def test_score_game(self):
+        tally = predict_report.score_game(_report_feed(), BUNDLE)
+        assert tally['win'][1] == tally['pitch'][1] == tally['play'][1] == 1
+        assert tally['run'][0] == 1 and tally['run'][2] == 1
+
+    def test_score_game_out_of_scope_or_unplayed(self):
+        assert predict_report.score_game(_report_feed(kind='A'), BUNDLE) is None
+        empty = _report_feed()
+        empty['liveData']['plays']['allPlays'] = []
+        assert predict_report.score_game(empty, BUNDLE) is None
+
+    def test_tile(self):
+        assert predict_report.tile({}) is None
+        tally = {'win': [1, 2], 'pitch': [1, 4], 'play': [0, 0], 'run': [0, 0.0, 0]}
+        out = predict_report.tile({'date': '2026-09-06', 'tally': tally})
+        assert out['date'] == 'Sun Sep 6'
+        assert [b[1] for b in out['boxes']] == ['1/2', '25%', '-', '-']
+
+    def test_update_then_tile_for_slate(self):
+        files = {'games.json': {'games': [{'game_pk': 1, 'detailed_state': 'Final'},
+                                          {'game_pk': 2, 'detailed_state': 'Postponed'}]}}
+
+        def load(name):
+            return files.get(name, {})
+
+        def save(data, name):
+            files[f'{name}.json'] = data
+
+        with patch.object(predict_report, 'load_json_file', side_effect=load), \
+                patch.object(predict_report, 'save_off_results', side_effect=save), \
+                patch.object(predict, 'load_bundle', return_value=BUNDLE), \
+                patch.object(predict, 'fetch_live_feed', return_value=_report_feed()) as fetch:
+            slate = files['games.json']['games']
+            assert predict_report.for_slate(slate) is None  # not scored yet
+            state = predict_report.update()
+            assert state['history']['2026-09-26']['win'][1] == 1
+            assert predict_report.for_slate(slate)['boxes'][0][0] == 'Winners'
+            assert predict_report.for_slate(slate + [{'game_pk': 3, 'detailed_state': 'In Progress'}]) is None
+            predict_report.update()
+            assert fetch.call_count == 1  # each game is scored once
+
+    def test_new_day_keeps_history_and_postseason_uses_standings(self):
+        files = {'games.json': {'games': [{'game_pk': 5, 'detailed_state': 'Final'}]},
+                 'prediction_report.json': {'date': '2026-09-01', 'games': [4],
+                                            'history': {'2026-09-01': {}}}}
+        with patch.object(predict_report, 'load_json_file', side_effect=lambda n: files.get(n, {})), \
+                patch.object(predict_report, 'save_off_results'), \
+                patch.object(predict, 'load_bundle', return_value=BUNDLE), \
+                patch.object(predict, '_season_records', return_value={10: (90, 72)}) as standings, \
+                patch.object(predict, 'fetch_live_feed', return_value=_report_feed(5, 'W', '2026-10-30')):
+            state = predict_report.update()
+        standings.assert_called_once_with('2026')
+        assert state['games'] == [5]
+        assert sorted(state['history']) == ['2026-09-01', '2026-10-30']
+
+    def test_tile_draws(self):
+        from image_prediction import draw_prediction_cell
+        img = Image.new('1', (150, 150), 255)
+        draw_prediction_cell(img, 0, 0, {'date': 'Sat Sep 26', 'boxes': [['Winners', '1/2', 'pre-game']]})
+        assert img.getbbox()

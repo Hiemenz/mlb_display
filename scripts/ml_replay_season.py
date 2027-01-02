@@ -37,6 +37,8 @@ def tree_values(node, x, rows, out, column):
 
 def batch_probabilities(model, x, chunk=100_000):
     """predict.probabilities() for many rows at once."""
+    if model['kind'] == 'average':
+        return np.mean([batch_probabilities(m, x, chunk) for m in model['parts']], axis=0)
     parts = []
     for start in range(0, len(x), chunk):
         a = x[start:start + chunk].astype(np.float64)

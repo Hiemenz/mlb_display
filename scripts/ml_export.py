@@ -33,6 +33,9 @@ import predict_features as pf  # noqa: E402
 
 # The display machine parses these every minute; beyond this the gain is tiny.
 MAX_ROUNDS = 250
+# Second-round gains (scripts/ml_round2.py, scripts/ml_inputs.py), judged on 2025.
+ALL_ROWS = {'pitch': (350, 0.08)}  # task -> (rounds, learning rate)
+PARTNER = {'pitch': 'Neural net (64x64)', 'play': 'Logistic regression'}
 SHIP_SEASONS = (2023, 2024, 2025)
 
 
@@ -76,6 +79,27 @@ def refit(task, chosen, x, y, game):
     else:
         raise SystemExit(f'No portable export for {chosen!r}')
     return export_dense(dense, layers), lambda a: m.predict_proba(dense(a)), chosen
+
+
+def build(task, chosen, x, y, game, season):
+    """The model to ship, refit on SHIP_SEASONS: the first-round choice, trained
+    on every row and averaged with a second model where that scored better."""
+    fit = mt.sample(np.isin(season, SHIP_SEASONS), int(mt.FIT_ROWS[task] * 1.5))
+    if task in ALL_ROWS:
+        rounds, rate = ALL_ROWS[task]
+        every = np.flatnonzero(np.isin(season, SHIP_SEASONS))
+        booster = lgb.train(dict(mt.lgb_params(task), learning_rate=rate),
+                            lgb.Dataset(x[every], y[every]), rounds)
+        first = (export_trees(task, booster), lambda a: mt.as_matrix(task, booster.predict(a)),
+                 f'Gradient boosting, {rounds} rounds on every row')
+    else:
+        first = refit(task, chosen, x[fit], y[fit], game[fit])
+    if task not in PARTNER:
+        return first
+    second = refit(task, PARTNER[task], x[fit], y[fit], game[fit])
+    return ({'kind': 'average', 'parts': [first[0], second[0]]},
+            lambda a: (first[1](a) + second[1](a)) / 2,
+            f'Average of {first[2]} and {second[2]}')
 
 
 def trimmed_priors(path):
@@ -153,8 +177,7 @@ def main():
             chosen = json.load(f)['chosen']
         d = mt.load(args.data_dir, task)
         x, y, season = d['x'], d['y'].astype(int), d['season']
-        fit = mt.sample(np.isin(season, SHIP_SEASONS), int(mt.FIT_ROWS[task] * 1.5))
-        model, reference, description = refit(task, chosen, x[fit], y[fit], d['game'][fit])
+        model, reference, description = build(task, chosen, x, y, d['game'], season)
         test = np.flatnonzero(season == mt.TEST_SEASON)
 
         check = mt.sample(season == mt.TEST_SEASON, 500, seed=2)

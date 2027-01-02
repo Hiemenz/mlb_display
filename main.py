@@ -26,6 +26,7 @@ from fetch_streaks import fetch_streaks
 from fetch_bullpen import fetch_bullpen, live_playoff_team_ids, active_series_team_ids
 from fetch_news import fetch_news
 from predict import update as update_predictions
+from predict_report import update as update_prediction_report
 from fetch_derby import fetch_and_save_derby_bracket, get_derby_date
 from fetch_team_quadrant import fetch_team_quadrant
 from render_scoreboard import render, _get_display_mode
@@ -1192,6 +1193,10 @@ def _refresh_predictions(config, league_mode):
         print(f"Warning: prediction failed: {e}")
         # Better no tile than one describing an earlier pitch.
         save_off_results({}, 'predictions')
+    try:
+        update_prediction_report()
+    except Exception as e:
+        print(f"Warning: prediction report failed: {e}")
 
 
 def _refresh_team_quadrant(config, league_mode, force=False, context=''):
