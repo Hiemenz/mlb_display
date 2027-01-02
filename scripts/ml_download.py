@@ -24,7 +24,7 @@ FIELDS = (
     'probablePitchers,venue,liveData,plays,allPlays,result,eventType,awayScore,homeScore,'
     'event,about,inning,isTopInning,isComplete,atBatIndex,matchup,batter,pitcher,batSide,pitchHand,'
     'code,count,balls,strikes,outs,playEvents,isPitch,details,type,runners,movement,start,end,'
-    'isOut,runner,playIndex'
+    'isOut,runner,playIndex,pitchData,startSpeed'
 )
 
 
