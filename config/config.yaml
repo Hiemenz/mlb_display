@@ -282,6 +282,13 @@ bullpen_lookback_days: 3
 # extra API call.
 show_series_panel: true
 
+# Prediction tile: the home team's chance to win and, while a batter is up, the
+# likeliest next pitches and at-bat results, from the models committed in models/.
+# Follows the primary team's game, else the live game furthest along. Takes an
+# empty grid cell; with none, one finished or upcoming game moves to the header
+# ticker to make room.
+show_prediction_panel: true
+
 # Debug overlay: show system uptime and last successful game-data fetch time
 # in the bottom-right corner. Useful when the Pi loses network connectivity.
 show_debug_overlay: true

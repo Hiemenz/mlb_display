@@ -60,11 +60,15 @@ def main():
     ap.add_argument('--data-dir', default=os.path.join(ROOT, 'data', 'ml'))
     ap.add_argument('--warmup', type=int, default=2022,
                     help='seasons up to this one only build history, not rows')
+    ap.add_argument('--freeze', type=int,
+                    help='stop updating player history from this season, as a shipped '
+                         'model would; use with its own --data-dir')
     args = ap.parse_args()
 
     priors = pf.Priors()
     tables = {'pitch': Table(len(pf.PITCH_FEATURES)), 'play': Table(len(pf.PLAY_FEATURES)),
-              'win': Table(len(pf.WIN_FEATURES))}
+              'win': Table(len(pf.WIN_FEATURES)),
+              'run': Table(len(pf.PLAY_FEATURES))}
     seasons = sorted(int(os.path.basename(p)) for p in glob.glob(f'{args.data_dir}/raw/*'))
     for season in seasons:
         feeds = sorted((load(p) for p in glob.glob(f'{args.data_dir}/raw/{season}/*.json.gz')),
@@ -91,7 +95,12 @@ def main():
                 home_won = int(state.home > state.away)
                 pk = feed['gamePk']
                 if season > args.warmup:
-                    for kind, s in rows:
+                    scored = pf.scored_rest_of_half(rows, state.away, state.home)
+                    for (kind, s), run in zip(rows, scored):
+                        # Before each at-bat, and again at each later count.
+                        if kind == 'pa' or s['pa_pitch']:
+                            tables['run'].add(pf.play_features(s, priors), run,
+                                              season, pk, s['inning'])
                         if kind == 'pa':
                             tables['win'].add(pf.win_features(s, priors, game), home_won,
                                               season, pk, s['inning'])
@@ -110,12 +119,15 @@ def main():
                 pending.extend(rows)
                 if regular:
                     results.append((ids, home_won))
+            if args.freeze and season >= args.freeze:
+                pending = []
             for kind, s in pending:
                 priors.add(kind, s)
             for ids, home_won in results:
                 for side, won in (('home', home_won), ('away', 1 - home_won)):
                     record.setdefault(ids[side], [0, 0])[0 if won else 1] += 1
-        priors.team_prior = {t: 0.5 + 0.6 * (w / (w + l) - 0.5) for t, (w, l) in record.items()}
+        if not (args.freeze and season >= args.freeze):
+            priors.team_prior = {t: 0.5 + 0.6 * (w / (w + l) - 0.5) for t, (w, l) in record.items()}
 
     for name, table in tables.items():
         table.save(os.path.join(args.data_dir, f'{name}.npz'))

@@ -903,11 +903,57 @@ def compute_grid_layout(game_state_data, team_data, config):
     re-packed around it) as long as that doesn't cost any game its place.
     """
     game_list, slots = _compute_grid_layout_base(game_state_data, team_data, config)
+    prediction = prediction_for(game_state_data, config)
+    if prediction and not _free_grid_slots(slots):
+        game_list, slots = _make_room_for_prediction(
+            game_list, slots, prediction, team_data, config)
     if _bracket_tile_enabled(config):
         repacked = _repack_around_bracket_corner(game_list, slots)
         if repacked is not None:
             return repacked
     return game_list, slots
+
+
+def prediction_for(game_state_data, config):
+    """The prediction to show with these games, or None.
+
+    predictions.json outlives the game it describes, so it only counts while
+    that game is on this slate and not over.
+    """
+    if not config.get('show_prediction_panel', False):
+        return None
+    data = load_json_file('predictions.json')
+    if not isinstance(data, dict) or data.get('home_win') is None:
+        return None
+    for g in game_state_data or []:
+        if g.get('game_pk') == data.get('game_pk') and g.get('detailed_state') not in _FINAL_STATES:
+            return data
+    return None
+
+
+def _make_room_for_prediction(game_list, slots, prediction, team_data, config):
+    """Lift one single-cell game (to the header ticker) so the tile has a cell.
+
+    The rest of the layout stays put. A finished game goes first, then an
+    unstarted one, then the live game least far along. The predicted game and
+    the favorite team's game always stay.
+    """
+    abbrs = (team_data or {}).get('team_abbreviation', {})
+    primary = config.get('primary', '')
+
+    def keep(g):
+        return g.get('game_pk') == prediction.get('game_pk') or primary in (
+            abbrs.get(str(g.get('away_team_id'))), abbrs.get(str(g.get('home_team_id'))))
+
+    bumpable = [i for i, (g, slot) in enumerate(zip(game_list, slots))
+                if slot[0] == 'normal' and not keep(g)]
+    if not bumpable:
+        return game_list, slots
+    worst = max(_overflow_priority(game_list[i]) for i in bumpable)
+    victim = min((i for i in bumpable if _overflow_priority(game_list[i]) == worst),
+                 key=lambda i: _game_progress(game_list[i]))
+    return (game_list[:victim] + game_list[victim + 1:],
+            slots[:victim] + slots[victim + 1:])
 
 
 def _free_grid_slots(slots):
@@ -1099,6 +1145,13 @@ def draw_out_of_town_score_board(Himage, game_state_data, team_data, date_str=No
     from fetch_bullpen import live_playoff_team_ids, active_series_team_ids
     _live_playoff_ids = live_playoff_team_ids(game_state_data, _primary_abbr_live)
     _any_playoff_live = bool(_live_playoff_ids)
+
+    # Prediction tile first: it is about the game being watched right now.
+    _prediction = prediction_for(game_state_data, config)
+    if _prediction and _free_slots:
+        from image_prediction import draw_prediction_cell
+        _pr_col, _pr_row = _free_slots.pop(0)
+        draw_prediction_cell(Himage, _pr_col * 150 + x_start, _pr_row * 150 + y_start, _prediction)
 
     # 2×2 playoff bracket tile (290×300px) — claims the bottom-right 2×2 block
     # before per-series tiles consume the free slots. Shown throughout the

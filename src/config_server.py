@@ -65,6 +65,8 @@ FIELD_SPECS = [
     {'key': 'sidebar_magic_badges', 'source': 'yaml', 'type': 'bool', 'label': 'M/E Badges on Sidebar'},
     {'key': 'show_streaks_panel', 'source': 'yaml', 'type': 'bool', 'label': 'Hot Hitters Panel'},
     {'key': 'show_scoreless_panel', 'source': 'yaml', 'type': 'bool', 'label': 'Hot Arms Panel'},
+    {'key': 'show_prediction_panel', 'source': 'yaml', 'type': 'bool', 'label': 'Prediction Tile',
+     'help': 'Win chance, next pitch and at-bat odds for the live game.'},
     {'key': 'show_bullpen_panel', 'source': 'yaml', 'type': 'bool', 'label': 'Bullpen Usage Tiles',
      'help': 'Two tiles: relief pitches thrown recently by your team and today\'s opponent.'},
     {'key': 'show_series_panel', 'source': 'yaml', 'type': 'bool', 'label': 'Playoff Series Tiles',

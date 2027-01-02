@@ -28,10 +28,10 @@ FIELDS = (
 )
 
 
-def season_games(session, season):
+def season_games(session, season, game_types='R,F,D,L,W'):
     """[(gamePk, officialDate)] for every completed regular-season and playoff game."""
     r = session.get(f'{API}/v1/schedule', timeout=60, params={
-        'sportId': 1, 'season': season, 'gameType': 'R,F,D,L,W'})
+        'sportId': 1, 'season': season, 'gameType': game_types})
     r.raise_for_status()
     games = {}
     for day in r.json().get('dates', []):
@@ -63,13 +63,14 @@ def main():
     ap.add_argument('--seasons', type=int, nargs='+', required=True)
     ap.add_argument('--data-dir', default=os.path.join(ROOT, 'data', 'ml'))
     ap.add_argument('--workers', type=int, default=6)
+    ap.add_argument('--game-types', default='R,F,D,L,W', help='S is spring training')
     args = ap.parse_args()
     session = requests.Session()
     failed = []
     for season in args.seasons:
         out = os.path.join(args.data_dir, 'raw', str(season))
         os.makedirs(out, exist_ok=True)
-        todo = [(pk, os.path.join(out, f'{pk}.json.gz')) for pk, _ in season_games(session, season)]
+        todo = [(pk, os.path.join(out, f'{pk}.json.gz')) for pk, _ in season_games(session, season, args.game_types)]
         todo = [(pk, p) for pk, p in todo if not os.path.exists(p)]
         print(f'{season}: {len(todo)} games to fetch', flush=True)
         with ThreadPoolExecutor(args.workers) as pool:

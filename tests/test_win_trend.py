@@ -1,4 +1,5 @@
 """Tests for fetch_win_trend and image_win_trend."""
+import datetime
 import sys
 import os
 from unittest.mock import patch, MagicMock
@@ -540,7 +541,7 @@ def test_fetch_all_teams_trend_default_season():
         fwt.fetch_all_teams_trend()
 
     assert captured_urls
-    assert '2026' in captured_urls[0]  # current mocked year is 2026
+    assert f'season={datetime.date.today().year}&' in captured_urls[0]
 
 
 # ---------------------------------------------------------------------------

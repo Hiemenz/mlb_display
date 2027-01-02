@@ -180,6 +180,19 @@ def walk_game(feed, state=None):
             state.home = result.get('homeScore', state.home)
 
 
+def scored_rest_of_half(rows, away, home):
+    """For each walk_game() row, 1 if the batting team scored from then to the
+    end of its half inning. away, home: the score after the last play."""
+    end, following = {}, (away, home)
+    for _, s in reversed(rows):
+        half = (s['inning'], s['top'])
+        if half not in end:
+            end[half] = following
+        following = (s['away'], s['home'])
+    return [int(end[(s['inning'], s['top'])][not s['top']] > s['away' if s['top'] else 'home'])
+            for _, s in rows]
+
+
 def next_snapshot(feed):
     """The snapshot for the pitch about to be thrown in a live feed, or None.
 

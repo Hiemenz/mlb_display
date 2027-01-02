@@ -24,10 +24,12 @@ sys.path.insert(0, os.path.join(ROOT, 'src'))
 import predict_features as pf  # noqa: E402
 
 FIT_SEASONS, VAL_SEASON, TEST_SEASON = (2023, 2024), 2025, 2026
-NAMES = {'pitch': pf.PITCH_FEATURES, 'play': pf.PLAY_FEATURES, 'win': pf.WIN_FEATURES}
-CLASSES = {'pitch': pf.N_PITCH, 'play': pf.N_PLAY, 'win': 2}
+NAMES = {'pitch': pf.PITCH_FEATURES, 'play': pf.PLAY_FEATURES, 'win': pf.WIN_FEATURES,
+         'run': pf.PLAY_FEATURES}
+CLASSES = {'pitch': pf.N_PITCH, 'play': pf.N_PLAY, 'win': 2, 'run': 2}
+BINARY = ('win', 'run')
 # Rows drawn for fitting; more barely moves the score and costs a lot on a Pi.
-FIT_ROWS = {'pitch': 600_000, 'play': 600_000, 'win': 400_000}
+FIT_ROWS = {'pitch': 600_000, 'play': 600_000, 'win': 400_000, 'run': 600_000}
 ONE_HOT = {'prev1': pf.N_PITCH, 'prev2': pf.N_PITCH}
 
 
@@ -66,7 +68,7 @@ def scores(task, y, p):
     hit = p.argmax(1) == y
     out = {'log_loss': float(-np.log(p[np.arange(len(y)), y]).mean()),
            'accuracy': float(hit.mean())}
-    if task == 'win':
+    if task in BINARY:
         out['brier'] = float(((p[:, 1] - y) ** 2).mean())
     else:
         top = np.argsort(p, axis=1)
@@ -88,6 +90,36 @@ def calibration(y, p):
     return table
 
 
+def row_loss(y, p):
+    p = np.clip(p, 1e-6, 1)
+    return -np.log(p[np.arange(len(y)), y] / p.sum(1))
+
+
+def game_interval(diff, game, draws=1000):
+    """95% range for a mean per-row difference, resampling whole games because
+    rows from one game are not independent."""
+    _, which = np.unique(game, return_inverse=True)
+    total, count = np.bincount(which, weights=diff), np.bincount(which)
+    rng = np.random.default_rng(0)
+    means = []
+    for _ in range(draws):
+        i = rng.integers(len(total), size=len(total))
+        means.append(total[i].sum() / count[i].sum())
+    return [float(v) for v in np.percentile(means, [2.5, 97.5])]
+
+
+def class_calibration(y, p):
+    """Per result: how often it was predicted, how often it happened, and the
+    average gap between stated chance and observed share."""
+    out = []
+    for k in range(p.shape[1]):
+        bins = np.minimum((p[:, k] * 20).astype(int), 19)
+        gap = sum(abs(p[bins == b, k].sum() - (y[bins == b] == k).sum()) for b in range(20))
+        out.append({'predicted': float(p[:, k].mean()), 'actual': float((y == k).mean()),
+                    'gap': float(gap / len(y))})
+    return out
+
+
 def columns(task, x, prefix):
     names = NAMES[task]
     return x[:, [i for i, n in enumerate(names) if n.startswith(prefix)]]
@@ -106,6 +138,19 @@ def baselines(task, x_fit, y_fit):
         out['Batter x pitcher / league (log5)'] = lambda x: (
             columns(task, x, 'b_play_') * columns(task, x, 'p_play_')
             / columns(task, x, 'lg_play_'))
+    elif task == 'run':
+        names = NAMES[task]
+        state_cols = [names.index(n) for n in ('outs', 'on1', 'on2', 'on3')]
+
+        def state_key(x):
+            outs, on1, on2, on3 = (x[:, c].astype(int) for c in state_cols)
+            return np.minimum(outs, 2) * 8 + on1 + 2 * on2 + 4 * on3
+
+        scored = np.bincount(state_key(x_fit), weights=y_fit, minlength=24)
+        seen_state = np.bincount(state_key(x_fit), minlength=24)
+        share = (scored + 20 * base[1]) / (seen_state + 20)
+        out['Outs + runners lookup table'] = lambda x: np.column_stack(
+            [1 - share[state_key(x)], share[state_key(x)]])
     else:
         names = NAMES[task]
         cols = [names.index(n) for n in ('home_lead', 'inning', 'top')]
@@ -127,7 +172,7 @@ def lgb_params(task):
     params = {'learning_rate': 0.05, 'num_leaves': 31, 'min_data_in_leaf': 500,
               'feature_fraction': 0.8, 'bagging_fraction': 0.8, 'bagging_freq': 1,
               'lambda_l2': 5.0, 'verbosity': -1, 'seed': 0, 'num_threads': 4}
-    if task == 'win':
+    if task in BINARY:
         # Rows from one game share a label, so keep the trees small.
         params.update(objective='binary', num_leaves=15, min_data_in_leaf=2000)
     else:
@@ -136,7 +181,7 @@ def lgb_params(task):
 
 
 def as_matrix(task, p):
-    return np.column_stack([1 - p, p]) if task == 'win' else p
+    return np.column_stack([1 - p, p]) if task in BINARY else p
 
 
 def fit_lgb(task, x, y, x_val, y_val, rounds=600):
@@ -145,6 +190,30 @@ def fit_lgb(task, x, y, x_val, y_val, rounds=600):
         valid_sets=[lgb.Dataset(x_val, y_val)],
         callbacks=[lgb.early_stopping(20, verbose=False)])
     return booster, booster.best_iteration
+
+
+def fit_mlp(x, y, x_val, y_val, classes, epochs=30, patience=4):
+    """A small network, stopped on a later season rather than on a random slice
+    of the fit rows: rows from one game share an outcome, so a random slice lets
+    the net memorise games and never see that it is doing so."""
+    net = MLPClassifier((64, 64), alpha=1e-3, batch_size=1024, learning_rate_init=1e-3,
+                        random_state=0)
+    rng = np.random.default_rng(0)
+    best, best_weights, waited = np.inf, None, 0
+    for _ in range(epochs):
+        order = rng.permutation(len(y))
+        net.partial_fit(x[order], y[order], classes=np.arange(classes))
+        p = np.clip(net.predict_proba(x_val), 1e-6, 1)
+        loss = -np.log(p[np.arange(len(y_val)), y_val]).mean()
+        if loss < best - 1e-4:
+            best, waited = loss, 0
+            best_weights = ([w.copy() for w in net.coefs_], [b.copy() for b in net.intercepts_])
+        else:
+            waited += 1
+            if waited >= patience:
+                break
+    net.coefs_, net.intercepts_ = best_weights
+    return net
 
 
 def main():
@@ -188,9 +257,7 @@ def main():
     del rf
 
     t = time.time()
-    mlp = MLPClassifier((64, 64), alpha=1e-3, batch_size=1024, learning_rate_init=1e-3,
-                        max_iter=25, early_stopping=True, n_iter_no_change=4,
-                        validation_fraction=0.05, random_state=0).fit(dense(x[fit]), y[fit])
+    mlp = fit_mlp(dense(x[fit]), y[fit], dense(x[stop]), y[stop], CLASSES[task])
     record('Neural net (64x64)', lambda a: mlp.predict_proba(dense(a)), time.time() - t)
 
     t = time.time()
@@ -202,7 +269,15 @@ def main():
                                                            'Gradient'))]
     result['chosen'] = min(learned, key=lambda n: result['models'][n]['val']['log_loss'])
     p = predictors[result['chosen']](x[test])
-    result['calibration'] = calibration(y[test], p / p.sum(1, keepdims=True))
+    p = p / p.sum(1, keepdims=True)
+    result['calibration'] = calibration(y[test], p)
+    result['by_class'] = class_calibration(y[test], p)
+    # Each model's log loss minus the chosen one's; a range spanning 0 is a tie.
+    chosen_loss, games = row_loss(y[test], p), d['game'][test]
+    for name, predict in predictors.items():
+        if name != result['chosen']:
+            result['models'][name]['vs_chosen'] = game_interval(
+                row_loss(y[test], predict(x[test])) - chosen_loss, games)
     gains = booster.feature_importance('gain')
     result['importance'] = [[NAMES[task][i], float(gains[i] / gains.sum())]
                             for i in np.argsort(gains)[::-1][:10]]
