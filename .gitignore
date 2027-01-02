@@ -24,7 +24,10 @@ output/
 # Runtime data / cache
 # Comic strips are supplied locally and never committed (copyrighted)
 data/comics/
+# Downloaded play-by-play and built training tables (scripts/ml_*.py)
+data/ml/
 data/*.json
+data/predictions_log.jsonl
 # Cron job logs (scripts/weekly_quadrant.sh)
 data/*.log
 # Exception: generated stadium polygon dataset

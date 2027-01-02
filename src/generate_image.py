@@ -34,6 +34,8 @@ from image_grid import (
     draw_out_of_town_score_board,
     compute_grid_layout,
     _overflow_priority,
+    _free_grid_slots,
+    prediction_for,
 )
 
 # Re-export featured/fullscreen functions for backward compatibility
@@ -342,6 +344,21 @@ def _compute_grid_changed_regions(ordered, slots, refreshed_game_ids, bypass_cac
     if _header_state != old_header_state and changed_regions != [(0, 0, 800, 480)]:
         changed_regions.append((0, 0, 800, _WC_STRIP_H))
     save_off_results(_header_state, 'old_header_state')
+
+    # The prediction tile sits in an empty cell, which no game region covers.
+    if config.get('show_prediction_panel', False):
+        prediction = prediction_for(game_state_data, config)
+        free = _free_grid_slots(slots)
+        tile = {}
+        if prediction and free:
+            col, row = free[0]
+            tile = {'rect': [(col * 150 + x_start) // 8 * 8, row * 150 + 30, 152, 150],
+                    'data': prediction}
+        old_tile = load_json_file('old_prediction_state.json') or {}
+        if tile != old_tile and changed_regions != [(0, 0, 800, 480)]:
+            for rect in {tuple(t['rect']) for t in (old_tile, tile) if t.get('rect')}:
+                changed_regions.append(rect)
+        save_off_results(tile, 'old_prediction_state')
 
     # Sidebar win-logo tracking: when playoff series wins change, include both
     # sidebar columns in changed_regions so the e-ink panel repaints them.

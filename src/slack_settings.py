@@ -136,6 +136,7 @@ SETTINGS = (
     _b("show_streaks_panel", "Hot hitters panel", G_PANELS),
     _b("show_scoreless_panel", "Hot arms panel", G_PANELS),
     _b("show_bullpen_panel", "Bullpen usage tiles", G_PANELS),
+    _b("show_prediction_panel", "Prediction tile", G_PANELS),
     _i("bullpen_lookback_days", "Bullpen lookback (days)", G_PANELS, 1, 14),
     # --- Idle & Quadrant
     Setting("quadrant_grain", "Quadrant window", "select", G_IDLE,

@@ -25,6 +25,8 @@ from fetch_series_stats import fetch_series_leaders
 from fetch_streaks import fetch_streaks
 from fetch_bullpen import fetch_bullpen, live_playoff_team_ids, active_series_team_ids
 from fetch_news import fetch_news
+from predict import update as update_predictions
+from predict_report import update as update_prediction_report
 from fetch_derby import fetch_and_save_derby_bracket, get_derby_date
 from fetch_team_quadrant import fetch_team_quadrant
 from render_scoreboard import render, _get_display_mode
@@ -1181,6 +1183,22 @@ def _refresh_bullpen(config, league_mode, force=False, context=''):
         print(f"Warning: bullpen fetch{context} failed: {e}")
 
 
+def _refresh_predictions(config, league_mode):
+    """Run the models on the live game. No TTL: the count changes every pitch."""
+    if league_mode == 'aaa' or not config.get('show_prediction_panel', False):
+        return
+    try:
+        update_predictions(config)
+    except Exception as e:
+        print(f"Warning: prediction failed: {e}")
+        # Better no tile than one describing an earlier pitch.
+        save_off_results({}, 'predictions')
+    try:
+        update_prediction_report()
+    except Exception as e:
+        print(f"Warning: prediction report failed: {e}")
+
+
 def _refresh_team_quadrant(config, league_mode, force=False, context=''):
     """Refetch the offense-vs-pitching quadrant data when that mode is on screen.
 
@@ -1510,6 +1528,8 @@ Examples:
     _refresh_streaks(config, sched, league_mode, sport_id, force=_force_data_refresh)
     _refresh_series_leaders(config, league_mode, force=_force_data_refresh)
     _refresh_bullpen(config, league_mode, force=_force_data_refresh)
+    if not args.date:
+        _refresh_predictions(config, league_mode)
 
     # A morning rotation block showing the quadrant overrides the display mode
     # for this run only — config itself is left alone so the mode the user

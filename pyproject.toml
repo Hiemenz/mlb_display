@@ -32,6 +32,11 @@ dev = [
 comics = [
     "pyarrow>=23.0.1",
 ]
+train = [
+    "lightgbm>=4.5",
+    "numpy>=1.26",
+    "scikit-learn>=1.5",
+]
 
 [tool.uv]
 package = false
